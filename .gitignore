@@ -13,6 +13,7 @@ firefox/
 safari/
 site/*.zip
 site/icon.png
+site/browsers/
 /PLAN.md
 /PRO.md
 /release/

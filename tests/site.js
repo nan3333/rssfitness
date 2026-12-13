@@ -30,7 +30,7 @@ for (const engine of [chromium, firefox]) {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForFunction(
         () =>
-          getComputedStyle(document.body).backgroundColor === "rgb(16, 22, 32)",
+          getComputedStyle(document.body).backgroundColor === "rgb(25, 22, 21)",
         null,
         { timeout: 4000 },
       );
@@ -66,6 +66,35 @@ for (const engine of [chromium, firefox]) {
       assert.equal(await page.locator(".story").count(), 0);
       await page.click(".cta");
       assert.ok(page.url().endsWith("#install"));
+      assert.deepEqual(
+        await page.locator(".pending").allTextContents(),
+        Array(4).fill("Pending"),
+      );
+      assert.deepEqual(
+        await page
+          .locator(".store")
+          .evaluateAll((links) => links.map((a) => a.hostname)),
+        [
+          "chromewebstore.google.com",
+          "addons.mozilla.org",
+          "microsoftedge.microsoft.com",
+          "apps.apple.com",
+        ],
+      );
+      assert.ok(
+        await page
+          .locator(".store img")
+          .evaluateAll(
+            (images) =>
+              images.length === 4 &&
+              images.every((img) => img.naturalWidth > 0),
+          ),
+      );
+      assert.equal(
+        await page.locator(".previewLink a").getAttribute("href"),
+        "https://github.com/nan3333/rssfitness#run-locally",
+      );
+      assert.equal(await page.locator('a[href$=".zip"]').count(), 0);
       await page.click('a[href="privacy.html"]');
       assert.equal(await page.locator("h1").textContent(), "Privacy");
       await page.click("#themeToggle");

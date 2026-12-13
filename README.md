@@ -11,7 +11,7 @@ From a fresh Git checkout run `npm ci` and `npm run build` with Node 22 or newer
 - **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click rss.fitness in the extensions menu. Leave the folder in place. In Edge, use **edge** at `edge://extensions`.
 - **Firefox 140+** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select **firefox/manifest.json**. Temporary installations end at browser restart. Export a backup before restarting.
 - **Safari** — The **safari** directory is untested input for [Apple's Safari web extension packager](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari). On macOS with Xcode, run `xcrun safari-web-extension-packager ./safari` and review compatibility warnings before building and testing the generated app. No signed app or Xcode project is included.
-- **Website** — Open **site/index.html** directly. The interactive sample uses fictional articles. Everything in the site directory works offline. The site links to the public repository and includes a downloadable source archive.
+- **Website** — Open **site/index.html** directly. The interactive sample uses fictional articles. The sample and browser logos work offline. The store links point to storefronts while listings are pending. Development preview instructions live here on GitHub.
 
 ## Reading
 

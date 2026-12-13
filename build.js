@@ -41,7 +41,20 @@ for (const size of [16, 32, 48, 128]) {
   fs.mkdirSync("chrome", { recursive: true });
   fs.writeFileSync("chrome/" + icons[size], PNG.sync.write(png));
 }
-fs.copyFileSync("chrome/icon128.png", "site/icon.png");
+const siteIcon = PNG.sync.read(fs.readFileSync("chrome/icon128.png"));
+for (let i = 0; i < siteIcon.data.length; i += 4) {
+  if (siteIcon.data[i] !== 255) siteIcon.data.set([235, 65, 16], i);
+}
+fs.writeFileSync("site/icon.png", PNG.sync.write(siteIcon));
+fs.mkdirSync("site/browsers", { recursive: true });
+const browserIcons = ["chrome", "edge", "firefox", "safari"].map((name) => {
+  const file = "site/browsers/" + name + ".png";
+  fs.copyFileSync(
+    "node_modules/@browser-logos/" + name + "/" + name + "_128x128.png",
+    file,
+  );
+  return file;
+});
 await build({
   entryPoints: ["src/reader.js", "src/background.js"],
   bundle: true,
@@ -144,6 +157,7 @@ function pack(name, files, skip = 0) {
 }
 // Explicit allowlist. A local file must never silently become part of a download.
 pack("source", [
+  ...browserIcons,
   "src/article.js",
   "src/background.js",
   "src/core.js",

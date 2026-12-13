@@ -16,7 +16,7 @@
     <header>
       <a class="wordmark" href="#"><img src="icon.png" alt="" />rss.fitness</a>
       <nav>
-        <a href="#how">How it works</a><a href="#install">Install</a
+        <a href="#how">How it works</a><a href="#install">Browsers</a
         ><a data-code href="https://github.com/nan3333/rssfitness">GitHub ↗</a>
         <button id="themeToggle" aria-label="Toggle theme"></button>
       </nav>
@@ -30,11 +30,11 @@
           inline and save the good stuff. Everything stays in your browser.
         </p>
         <div class="actions">
-          <a class="cta" href="#install">Get rss.fitness <span>↓</span></a
-          ><a href="source.zip">Download source ↓</a>
+          <a class="cta" href="#install">Browser availability <span>↓</span></a
+          ><a href="#demo">Try the demo ↓</a>
         </div>
       </div>
-      <section class="preview" aria-label="Interactive sample inbox">
+      <section id="demo" class="preview" aria-label="Interactive sample inbox">
         <div class="top">
           <img src="icon.png" alt="" />rss.fitness <span>Sample inbox</span>
         </div>
@@ -87,28 +87,59 @@
         </div>
       </section>
       <section id="install">
-        <h2>Install the local preview</h2>
+        <h2>Get rss.fitness</h2>
         <p>
-          These are development builds. Extract the ZIP first, then follow the
-          steps for your browser.
+          Store listings are pending. These links open each browser’s extension
+          store.
         </p>
-        <div class="install">
-          <a href="chrome.zip">Chrome &amp; Edge ↓</a>
-          <p>
-            Open <code>chrome://extensions</code> or
-            <code>edge://extensions</code>. Enable Developer mode, choose Load
-            unpacked and select the extracted folder.
-          </p>
+        <div class="stores">
+          <a
+            class="store"
+            href="https://chromewebstore.google.com/"
+            aria-label="Chrome · Pending · Visit Chrome Web Store"
+          >
+            <img src="browsers/chrome.png" alt="" width="40" height="40" />
+            <span class="browserName">Chrome</span>
+            <span class="pending">Pending</span>
+            <span class="storeName">Chrome Web Store ↗</span>
+          </a>
+          <a
+            class="store"
+            href="https://addons.mozilla.org/firefox/"
+            aria-label="Firefox · Pending · Visit Firefox Add-ons"
+          >
+            <img src="browsers/firefox.png" alt="" width="40" height="40" />
+            <span class="browserName">Firefox</span>
+            <span class="pending">Pending</span>
+            <span class="storeName">Firefox Add-ons ↗</span>
+          </a>
+          <a
+            class="store"
+            href="https://microsoftedge.microsoft.com/addons/"
+            aria-label="Edge · Pending · Visit Microsoft Edge Add-ons"
+          >
+            <img src="browsers/edge.png" alt="" width="40" height="40" />
+            <span class="browserName">Edge</span>
+            <span class="pending">Pending</span>
+            <span class="storeName">Microsoft Edge Add-ons ↗</span>
+          </a>
+          <a
+            class="store"
+            href="https://apps.apple.com/us/mac/story/id1377753262"
+            aria-label="Safari · Pending · Visit Mac App Store"
+          >
+            <img src="browsers/safari.png" alt="" width="40" height="40" />
+            <span class="browserName">Safari</span>
+            <span class="pending">Pending</span>
+            <span class="storeName">Mac App Store ↗</span>
+          </a>
         </div>
-        <div class="install">
-          <a href="firefox.zip">Firefox ↓</a>
-          <p>
-            Open <code>about:debugging</code>, choose This Firefox, then Load
-            Temporary Add-on. Select the extracted manifest.json. This temporary
-            installation ends when Firefox restarts.
-          </p>
-        </div>
-        <p>Click rss.fitness in your extensions menu to open your inbox.</p>
+        <p class="previewLink">
+          Want to install the development preview?
+          <a href="https://github.com/nan3333/rssfitness#run-locally"
+            >See instructions on GitHub ↗</a
+          >
+        </p>
       </section>
       <section class="privacy">
         <h2>What rss.fitness can access</h2>
@@ -135,7 +166,7 @@
       </section>
     </main>
     <footer>
-      rss.fitness &nbsp; / &nbsp; Development preview
+      rss.fitness
       <a href="privacy.html">Privacy</a>
       <label
         >Theme
