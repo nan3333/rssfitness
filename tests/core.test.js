@@ -1,0 +1,159 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { day, plan } from "../src/retention.js";
+import {
+  parse,
+  merge,
+  opml,
+  outlines,
+  url,
+  restore,
+  discover,
+} from "../src/core.js";
+const base = "https://test.invalid/news/";
+test("RSS media, Atom XHTML and full article cache identity", async () => {
+  const {
+    items: [rss],
+  } = await parse(
+    '<rss xmlns:media="urn:media"><channel><item><link>story</link><media:content medium="image" url="/banner"/><media:thumbnail url="/thumb"/><enclosure type="image/jpeg" url="/photo"/><description><![CDATA[<b>Summary</b>]]></description></item></channel></rss>',
+    base,
+  );
+  assert.equal(rss.body, "Summary");
+  assert.equal(rss.markup, "<b>Summary</b>");
+  assert.deepEqual(
+    rss.images,
+    ["banner", "thumb", "photo"].map((s) => "https://test.invalid/" + s),
+  );
+  const {
+    items: [atom],
+  } = await parse(
+    '<feed><entry><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Hello <strong>world</strong></p><img src="cover.png"/></div></content></entry></feed>',
+    base,
+  );
+  assert.match(atom.markup, /<strong>world/);
+  assert.match(atom.markup, /cover.png/);
+  const cache = { ...rss, full: "Saved text" };
+  assert.equal(merge([cache], [rss])[0].full, "Saved text");
+  assert.equal(
+    merge([cache], [{ ...rss, link: base + "new" }])[0].full,
+    undefined,
+  );
+});
+test("Atom, relative links and untrusted markup", async () => {
+  const {
+    items: [item],
+  } = await parse(
+    '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>1</id><title>Test</title><link href="../a"/><content type="html"><![CDATA[<p>Hello</p><script>evil</script><img src="test">World]]></content></entry></feed>',
+    base,
+  );
+  assert.equal(item.link, "https://test.invalid/a");
+  assert.equal(item.body, "Hello\nWorld");
+  assert.equal(url("javascript:alert(1)"), "");
+  assert.equal(
+    discover(
+      '<link rel="alternate" type="application/rss+xml" href="feed">',
+      base,
+    ),
+    base + "feed",
+  );
+});
+test("Reject malformed, empty and entity documents", async () => {
+  for (const xml of [
+    "<rss><channel></rss>",
+    "<error/>",
+    "<!DOCTYPE rss><rss/>",
+    "",
+  ])
+    await assert.rejects(parse(xml, base));
+});
+test("100 feeds, 10000 articles, stable IDs and OPML escaping", async () => {
+  const feeds = [];
+  for (let j = 0; j < 100; j++) {
+    const link = base + j;
+    const xml =
+      "<rss><channel>" +
+      Array.from(
+        { length: 100 },
+        (_, i) =>
+          "<item><guid>" + i + "</guid><title>Entry " + i + "</title></item>",
+      ).join("") +
+      "</channel></rss>";
+    const { items } = await parse(xml, link);
+    items[1].star = items[1].read = true;
+    const again = merge(items, (await parse(xml, link)).items);
+    assert.equal(again.length, 100);
+    assert.equal(again[1].read && again[1].star, true);
+    feeds.push({ url: link, title: '"News" & ' + j, folder: "Test & <more>" });
+  }
+  assert.deepEqual(outlines(opml(feeds)), feeds);
+});
+test("refresh preserves old records until scheduled cleanup and rejects malicious backups", () => {
+  const i = { date: 1, changed: 0, read: true, id: "1" };
+  assert.deepEqual(merge([i], []), [i]);
+  assert.equal(merge([{ ...i, star: true }], []).length, 1);
+  assert.throws(() =>
+    restore(
+      JSON.stringify({ version: 1, feeds: [{ url: "javascript:alert(1)" }] }),
+    ),
+  );
+});
+test("age cleanup, cache-only cleanup, starred protection and custom policy", () => {
+  const now = Date.now();
+  const make = (days, read = false) => ({
+    received: now - days * day,
+    changed: 0,
+    cached: now - days * day,
+    cacheBytes: 300,
+    read,
+    bytes: 250,
+  });
+  const read = make(14, true),
+    unread = make(60),
+    recent = make(8),
+    star = { ...make(120, true), star: true },
+    touched = { ...make(120, true), changed: now };
+  const feeds = [{ items: [read, unread, recent, star, touched] }];
+  const { remove, drop } = plan(feeds, {}, "daily", now);
+  assert.deepEqual([...remove], [read, unread]);
+  assert.deepEqual([...drop], [recent, touched]);
+  assert.equal(plan(feeds, {}, "cache", now).drop.size, 4);
+  assert.equal(
+    plan(feeds, { unread: 0, read: 0 }, "daily", now).remove.size,
+    0,
+  );
+  assert.equal(plan(feeds, {}, "limits", now).drop.size, 0);
+});
+test("storage pressure drops caches, then read, then unread and never stars", () => {
+  const now = Date.now();
+  const make = (mb, read = false) => ({
+    received: now,
+    changed: 0,
+    cached: now,
+    cacheBytes: 0,
+    bytes: mb * 1000000,
+    read,
+  });
+  const read = make(10, true),
+    unread = make(15),
+    star = { ...make(20), star: true },
+    cached = { ...make(1), cacheBytes: 7000000 };
+  const feeds = [{ items: [star, unread, read, cached] }];
+  const pressure = () => plan(feeds, { limit: 50 }, "limits");
+  assert.equal(pressure().remove.size, 0);
+  assert.ok(pressure().drop.has(cached));
+  star.bytes += 10000000;
+  assert.deepEqual([...pressure().remove], [read]);
+  star.bytes += 30000000;
+  assert.equal(pressure().remove.size, 3);
+  assert.ok(!pressure().remove.has(star));
+  const batch = Array.from({ length: 101 }, (_, date) => ({
+    ...make(0),
+    date,
+  }));
+  const capped = plan(
+    [{ items: [star, ...batch] }],
+    { perFeed: 100 },
+    "limits",
+  );
+  assert.deepEqual([...capped.remove], [batch[0]]);
+});

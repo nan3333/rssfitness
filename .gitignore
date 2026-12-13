@@ -1,0 +1,19 @@
+node_modules/
+test-output/
+
+debug.log
+# Local secrets, deployment state and reproducible build output
+.env
+.env.*
+!.env.example
+.vercel/
+.next/
+chrome/
+firefox/
+safari/
+site/*.zip
+site/icon.png
+/PLAN.md
+/PRO.md
+/release/
+/edge/

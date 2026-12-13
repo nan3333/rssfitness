@@ -1,0 +1,76 @@
+# rss.fitness
+
+A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted service or remote code. This is a development preview. See [usage rights](NOTICE.md).
+
+
+## Run locally
+
+From a fresh Git checkout run `npm ci` and `npm run build` with Node 22 or newer. This generates the browser packages, site icon and download archives locally.
+
+- **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click rss.fitness in the extensions menu. Leave the folder in place. Edge uses the same files at `edge://extensions`.
+- **Firefox 140+** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select **firefox/manifest.json**. Temporary installations end at browser restart. Export a backup before restarting.
+- **Safari** — The **safari** directory is untested input for [Apple's Safari web extension packager](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari). On macOS with Xcode, run `xcrun safari-web-extension-packager ./safari` and review compatibility warnings before building and testing the generated app. No signed app or Xcode project is included.
+- **Website** — Open **site/index.html** directly. The interactive sample uses fictional articles. Everything in the site directory works offline. The site links to the public repository and includes a downloadable source archive.
+
+## Reading
+
+rss.fitness follows your system theme by default. Use the moon or sun in the toolbar to switch immediately, or choose System, Light or Dark under Settings → Theme. Manual choices persist across restarts. The landing page has its own toggle and a theme selector in the footer.
+
+Choose Standard for access to all HTTP and HTTPS sites or Privacy for individual grants. Existing libraries keep their current permissions. Change modes under Settings → Feed access. Switching to Privacy removes broad permissions and checks existing subscriptions together. If the browser drops individual permissions, it may ask for a single batch approval. You can retry from Settings without re-adding feeds.
+
+Subscribe with an HTTP(S) feed or a site that advertises an RSS/Atom link. If a discovered feed needs access to another host, review its address and click Subscribe again. Select a subscription and choose Edit feed to rename, move or remove it. Choose an existing folder, No folder, or New folder in the dropdown. Click the folder name to read its articles or the arrow to collapse its feed list. Empty folders disappear. Removing a feed removes its articles, including stars.
+
+Click a row to expand the text supplied by the publisher. J/K select the next/previous row, Enter toggles it, M toggles read, S toggles the star and V opens the original. Mark all read affects the current feed, folder or view across pages. Undo is available for eight seconds. The unread filter keeps the current article in place as you read.
+
+Settings imports and exports OPML subscriptions. Nested folders flatten to the first level. Existing subscriptions are retained. A versioned JSON backup includes the library and article state. Restore replaces the library in one transaction, then refreshes it. Only restore trusted files. Backups can expose private feed addresses and reading history. Browser profile deletion, storage eviction or uninstall can cause data loss.
+
+## Full articles and images
+
+Refresh once after upgrading. Previously saved entries can gain formatting when they still appear in a publisher's feed. Older plain-text entries retain their text.
+
+Under Settings → Reading, choose **On demand** (the default), **Feed only**, or **Automatic for short entries**. Edit feed overrides those defaults for one subscription. Automatic extraction runs on expansion for linked entries with fewer than 1,200 characters of feed text. When a new site needs permission, use Load full article. The extension fetches the public page and applies bundled Mozilla Readability locally. Script-driven pages, blocked requests and paywalls can limit results. Use Show feed entry to switch back. Open original remains available.
+
+Extracted text and formatting are saved with the entry in IndexedDB and included in full backups. A changed article URL invalidates the saved copy. Images remain remote. In Follow access mode, Standard loads images lazily and Privacy waits for Load images. Override this with Always load, Load on demand or Never load. Image requests omit the referrer but can reveal your IP and may include cookies based on browser settings. The reader filters obvious tiny pixels, but any remote image can be used to track views.
+
+## Privacy and limits
+
+The toolbar action opens rss.fitness. An alarm checks every ten minutes for feeds due for an hourly refresh, with up to four simultaneous requests, conditional HTTP headers, a 20-second timeout and increasing delays after errors. Browser sleep and closures can cause missed articles. Manual refresh bypasses delays. A sleeping browser is not a continuous archive.
+
+Manifest host patterns allow requesting individual HTTP and HTTPS sites when subscribing or importing. Grants cover the site and can remain after unsubscribing. Manage grants in browser extension settings. rss.fitness does not inject scripts into sites. Publishers and redirect destinations receive normal web requests, including the device IP. Feed and article text requests omit cookies. Redirects or sites requiring authentication may fail. Prefer direct HTTPS feed links.
+
+Feed and article page responses are limited to 5 MB each. XML must be well formed. rss.fitness rebuilds formatting from allowed elements, excluding scripts, embedded frames and event handlers. Each entry can retain up to 256,000 characters of feed markup and a plain-text excerpt. Extracted articles above one million markup characters are rejected. Storage limits below apply to both feed entries and locally extracted articles.
+
+## Storage and cleanup
+
+Settings → Storage & cleanup shows the estimated serialized size of the library, including summaries, markup, cached full text, metadata and deleted identifiers. This estimate excludes database overhead and browser image caches. It can differ from actual disk usage.
+
+| Limit | Default |
+| --- | --- |
+| Read entries | 14 days |
+| Unread entries | 60 days |
+| Extracted full text | 7 days from extraction |
+| Unstarred entries per feed | 500 |
+| Total library target | 250 MB |
+
+Each limit can be changed or disabled independently. Age runs from local arrival or the last read/star change, whichever is later. Existing libraries get a fresh age window when upgraded. Cache and entry expiration run daily, with a catch-up check on browser startup. Refresh and subscription also enforce count and size limits. A limit can remove an article before its age window ends. Feed caps remove the oldest read entries first, then the oldest unread. If the library still exceeds the size target, cleanup clears the oldest extracted copies first, followed by read and then unread entries.
+
+Stars and their saved text are exempt from cleanup, even Clear article cache. The target can be exceeded, especially by protected content. Clearing a cache keeps the feed entry and allows full text to be retrieved again if the page remains available. Clean up now previews removal counts before asking for confirmation. Removed articles cannot be recovered by raising a limit. Keep a backup before lowering limits.
+
+IndexedDB schema 2 separates headline metadata, feed content, extracted copies and policy. The upgrade processes one feed at a time in a single version-change transaction. Normal list and cleanup operations use metadata. Expanding an item retrieves its content. Full backup export reconstructs the entire library in memory and retains the existing JSON interchange format. Restore retains the device's cleanup policy. Removed identifiers stay excluded while the feed still lists them. They can be forgotten after 90 days without a sighting when a changed feed no longer includes them.
+
+## Develop and test
+
+Use Node 22 or newer. From a source checkout or an extracted source ZIP run
+
+```sh
+npm ci
+npm run build
+npx playwright install chromium firefox
+npm test
+```
+
+Build regenerates **chrome**, **firefox**, **safari**, website icons and the three local ZIPs. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. No build step uploads anything. Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check.
+
+Run `npm run test:live` separately for a read-only compatibility check against 20 public feeds. Third-party availability varies. The default tests use no public feed endpoints.
+
+Before public release, check native site grants and denial on clean profiles, cross-host discovery, browser sleep and restart, backup recovery and actual daily usage. Verify Edge and Safari separately. Verify permanent add-on identifiers before store submission.

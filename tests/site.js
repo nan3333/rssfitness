@@ -1,0 +1,74 @@
+import { chromium, firefox } from "playwright";
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import fs from "node:fs";
+import { unzipSync } from "fflate";
+fs.mkdirSync("test-output", { recursive: true });
+for (const file of ["chrome", "firefox", "source"]) {
+  const files = unzipSync(fs.readFileSync("site/" + file + ".zip"));
+  if (file !== "source")
+    assert.equal(
+      JSON.parse(Buffer.from(files["manifest.json"])).name,
+      "rss.fitness",
+    );
+  for (const [name, buf] of Object.entries(files))
+    assert.deepEqual(
+      Buffer.from(buf),
+      fs.readFileSync((file === "source" ? "" : file + "/") + name),
+    );
+}
+for (const engine of [chromium, firefox]) {
+  const b = await engine.launch();
+  try {
+    for (const width of [390, 1280]) {
+      const page = await b.newPage({ viewport: { width, height: 900 } });
+      await page.goto(pathToFileURL("site/index.html").href);
+      assert.equal(
+        (await page.locator(".wordmark").textContent()).trim(),
+        "rss.fitness",
+      );
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForFunction(
+        () =>
+          getComputedStyle(document.body).backgroundColor === "rgb(16, 22, 32)",
+        null,
+        { timeout: 4000 },
+      );
+      await page.click("#themeToggle");
+      await page.reload();
+      assert.equal(await page.inputValue("#theme"), "light");
+      await page.selectOption("#theme", "system");
+      assert.equal(
+        await page.evaluate(() => document.documentElement.style.colorScheme),
+        "dark",
+      );
+      await page.evaluate(() => scrollTo(0, 0));
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      if (engine === chromium)
+        await page.screenshot({
+          path: "test-output/site" + width + ".png",
+          fullPage: true,
+        });
+      if (width > 700) {
+        await page.click('[data-view="Design"]');
+        assert.equal(await page.locator(".story").count(), 2);
+        await page.click('[data-view="All items"]');
+      }
+      await page.locator(".story").first().click();
+      assert.equal(await page.locator("small").textContent(), "4 unread");
+      await page.click("#unread");
+      assert.equal(await page.locator(".story").count(), 4);
+      await page.click("#all");
+      assert.equal(await page.locator(".story").count(), 0);
+      await page.click(".cta");
+      assert.ok(page.url().endsWith("#install"));
+    }
+    console.log(engine.name(), "desktop and mobile site passed");
+  } finally {
+    await b.close();
+  }
+}

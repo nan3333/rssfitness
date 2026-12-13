@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rss.fitness</title>
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="reader.css" />
+  </head>
+  <body>
+    <header>
+      <button id="menu" aria-label="Toggle sidebar">☰</button
+      ><img src="icon128.png" alt="" /><span class="brand">rss.fitness</span
+      ><button id="add" class="primary">＋ Subscribe</button
+      ><span class="space"></span><button id="refresh">↻ Refresh</button
+      ><button id="themeToggle" aria-label="Toggle theme"></button
+      ><button id="settings">Settings</button>
+    </header>
+    <main>
+      <aside>
+        <nav></nav>
+        <button id="transfer">Import &amp; export</button>
+      </aside>
+      <section>
+        <div class="bar">
+          <h1>All items</h1>
+          <span id="count"></span><span class="space"></span
+          ><button id="edit">Edit feed</button
+          ><button id="filter">Unread only</button
+          ><button id="mark">Mark all read</button>
+        </div>
+        <div id="warning"></div>
+        <div id="list"></div>
+      </section>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="subscription">
+      <form>
+        <h2>Subscribe</h2>
+        <label
+          >Feed or website URL<input
+            id="url"
+            required
+            placeholder="https://example.org/feed.xml" /></label
+        ><label>Folder<select id="folder"></select></label>
+        <label hidden
+          >New folder name<input
+            id="folderName"
+            pattern=".*\S.*"
+            disabled
+            required
+        /></label>
+        <p id="accessHint"></p>
+        <p role="alert"></p>
+        <footer>
+          <button type="button" class="close">Cancel</button
+          ><button class="primary">Subscribe</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="welcome" aria-labelledby="welcomeTitle">
+      <h2 id="welcomeTitle">Welcome to rss.fitness</h2>
+      <p>
+        Choose how rss.fitness gets permission to fetch feeds. You can change
+        this in Settings.
+      </p>
+      <button id="standard" class="choice">
+        <strong>Standard · All sites</strong>Allow access to all HTTP and HTTPS
+        sites once so you can add feeds without further prompts.
+      </button>
+      <button id="privateMode" class="choice">
+        <strong>Privacy · Individual sites</strong>Ask when adding a new site.
+        You can approve imported subscriptions together.
+      </button>
+      <p role="alert"></p>
+    </dialog>
+    <dialog id="editor">
+      <form>
+        <h2>Edit feed</h2>
+        <label>Name<input id="title" required /></label
+        ><label>Folder<select id="move"></select></label>
+        <label hidden
+          >New folder name<input
+            id="moveName"
+            pattern=".*\S.*"
+            disabled
+            required
+        /></label>
+        <p id="details"></p>
+        <footer>
+          <button type="button" id="delete">Unsubscribe</button
+          ><span class="space"></span
+          ><button type="button" class="close">Cancel</button
+          ><button class="primary">Save</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="options">
+      <h2>Settings</h2>
+      <label
+        >Theme<select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select></label
+      >
+      <h3>Feed access</h3>
+      <button role="switch" aria-checked="false" id="access">
+        Allow all sites
+      </button>
+      <p id="modeInfo"></p>
+      <p id="accessError" role="alert"></p>
+      <button id="recover" hidden>Allow existing subscriptions together</button>
+      <h3>Reading</h3>
+      <div id="readingOptions"></div>
+      <p>
+        Automatic mode checks entries under 1,200 characters when opened. Full
+        articles are saved locally. Images load automatically in Standard mode
+        and on demand in Privacy mode unless you choose otherwise. Image hosts
+        can see your IP address.
+      </p>
+      <button id="storage">Storage &amp; cleanup</button>
+      <h3>Subscriptions</h3>
+      <p>OPML transfers feeds and folders between readers.</p>
+      <button id="import">Import OPML</button>
+      <button id="export">Export OPML</button>
+      <h3>Local backup</h3>
+      <p>
+        Save articles, stars, reading progress and subscriptions before
+        uninstalling. Keep this file private. Restore replaces this library.
+      </p>
+      <button id="backup">Save backup</button>
+      <button id="restore">Restore backup</button>
+      <input type="file" hidden id="file" />
+      <div id="review" hidden>
+        <p></p>
+        <button id="approve" class="primary">Continue</button>
+      </div>
+      <h3>Keyboard shortcuts</h3>
+      <p>
+        J / K · Next / previous &nbsp; Enter · Expand or close<br />M · Toggle
+        read &nbsp; S · Star &nbsp; V · Open original
+      </p>
+      <p>
+        Feeds refresh about hourly while your browser is running. Storage
+        cleanup runs daily. Stars are kept.
+      </p>
+      <footer><button class="close">Done</button></footer>
+    </dialog>
+    <dialog id="storageDialog" aria-labelledby="storageTitle">
+      <h2 id="storageTitle">Storage &amp; cleanup</h2>
+      <p>Estimated library size <strong id="usage"></strong></p>
+      <progress id="meter" aria-label="Storage target used"></progress>
+      <p id="stats"></p>
+      <div id="retention"></div>
+      <p>
+        Starred articles and their full text are protected. Age limits run
+        daily. Feed and storage limits can remove newer entries, including
+        unread ones. rss.fitness clears cached text first under storage
+        pressure, then read articles before unread ones.
+      </p>
+      <button id="resetLimits">Restore defaults</button>
+      <p id="cleanupResult" role="status"></p>
+      <button id="clearCache">Clear article cache</button>
+      <button id="clean" class="primary">Clean up now</button>
+      <footer><button class="close">Done</button></footer>
+    </dialog>
+    <script src="reader.js"></script>
+  </body>
+</html>
