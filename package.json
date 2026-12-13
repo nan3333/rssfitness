@@ -1,7 +1,7 @@
 {
   "name": "rssfitness",
-  "version": "0.1.1",
-  "description": "rss.fitness local RSS and Atom reader",
+  "version": "0.1.2",
+  "description": "RSS fitness local RSS and Atom reader",
   "scripts": {
     "test:edge": "node tests/browser.js --edge",
     "test:upgrade": "node tests/upgrade.js",

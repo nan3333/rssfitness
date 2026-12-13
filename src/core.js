@@ -205,7 +205,7 @@ export function opml(feeds) {
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
   let text =
-    '<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>rss.fitness</title></head><body>';
+    '<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>RSS fitness</title></head><body>';
   for (const folder of new Set(feeds.map((f) => f.folder))) {
     if (folder) text += '<outline text="' + esc(folder) + '">';
     for (const f of feeds.filter((f) => f.folder === folder))
@@ -222,7 +222,7 @@ export function opml(feeds) {
 export function restore(text) {
   const { version, feeds } = JSON.parse(text);
   if (version !== 1 || !Array.isArray(feeds) || !feeds.length)
-    throw Error("Invalid or empty rss.fitness backup");
+    throw Error("Invalid or empty RSS fitness backup");
   const unique = new Set();
   for (const f of feeds) {
     if (

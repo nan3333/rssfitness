@@ -132,8 +132,8 @@ try {
   const check = async (s, t) =>
     await p.locator(s).getByText(t, { exact: true }).first().waitFor();
   await p.goto(w.url().replace("background.js", "reader.html"));
-  assert.equal(await p.title(), "rss.fitness");
-  assert.equal(await p.locator(".brand").textContent(), "rss.fitness");
+  assert.equal(await p.title(), "RSS fitness");
+  assert.equal(await p.locator(".brand").textContent(), "RSS fitness");
   await p.waitForSelector("#welcome[open]");
   await audit("welcome");
   await p.evaluate(() => {

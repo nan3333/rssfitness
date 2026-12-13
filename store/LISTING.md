@@ -1,4 +1,4 @@
-# rss.fitness
+# RSS fitness
 
 ## Short description
 

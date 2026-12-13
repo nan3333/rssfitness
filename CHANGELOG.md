@@ -1,4 +1,9 @@
-# rss.fitness changelog
+# RSS fitness changelog
+
+## 0.1.2 · Release candidate
+
+- Use RSS fitness across the reader, website and store artwork. The domain remains rss.fitness.
+- Refresh the landing page copy, simplify the steps below the demo and center larger browser icons.
 
 ## 0.1.1 · Release candidate
 

@@ -82,4 +82,4 @@ jobs:
           cd "$(dirname "$(find packages -name SHA256SUMS.txt -type f -print -quit)")"
           sha256sum --check SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-            --title "rss.fitness $GITHUB_REF_NAME" --generate-notes SHA256SUMS.txt rssfitness-*.zip
+            --title "RSS fitness $GITHUB_REF_NAME" --generate-notes SHA256SUMS.txt rssfitness-*.zip

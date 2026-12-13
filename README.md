@@ -1,4 +1,4 @@
-# rss.fitness
+# RSS fitness
 
 A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted service or remote code. This is a development preview. See [usage rights](NOTICE.md) and [privacy details](site/privacy.html).
 
@@ -8,14 +8,14 @@ A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted 
 
 From a fresh Git checkout run `npm ci` and `npm run build` with Node 22 or newer. This generates the browser packages, site icon and download archives locally.
 
-- **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click rss.fitness in the extensions menu. Leave the folder in place. In Edge, use **edge** at `edge://extensions`.
+- **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click RSS fitness in the extensions menu. Leave the folder in place. In Edge, use **edge** at `edge://extensions`.
 - **Firefox 142+** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select **firefox/manifest.json**. Temporary installations end at browser restart. Export a backup before restarting.
 - **Safari** — The **safari** directory is untested input for [Apple's Safari web extension packager](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari). On macOS with Xcode, run `xcrun safari-web-extension-packager ./safari` and review compatibility warnings before building and testing the generated app. No signed app or Xcode project is included.
 - **Website** — Open **site/index.html** directly. The interactive sample uses fictional articles. The sample and browser logos work offline. The store links point to storefronts while listings are pending. Development preview instructions live here on GitHub.
 
 ## Reading
 
-rss.fitness follows your system theme by default. Use the moon or sun in the toolbar to switch immediately, or choose System, Light or Dark under Settings → Theme. Manual choices persist across restarts. The landing page has its own toggle and a theme selector in the footer.
+RSS fitness follows your system theme by default. Use the moon or sun in the toolbar to switch immediately, or choose System, Light or Dark under Settings → Theme. Manual choices persist across restarts. The landing page has its own toggle and a theme selector in the footer.
 
 Choose Standard for access to all HTTP and HTTPS sites or Privacy for individual grants. Existing libraries keep their current permissions. Change modes under Settings → Feed access. Switching to Privacy removes broad permissions and checks existing subscriptions together. If the browser drops individual permissions, it may ask for a single batch approval. You can retry from Settings without re-adding feeds.
 
@@ -35,11 +35,11 @@ Extracted text and formatting are saved with the entry in IndexedDB and included
 
 ## Privacy and limits
 
-The toolbar action opens rss.fitness. An alarm checks every ten minutes for feeds due for an hourly refresh, with up to four simultaneous requests, conditional HTTP headers, a 20-second timeout and increasing delays after errors. Browser sleep and closures can cause missed articles. Manual refresh bypasses delays. A sleeping browser is not a continuous archive.
+The toolbar action opens RSS fitness. An alarm checks every ten minutes for feeds due for an hourly refresh, with up to four simultaneous requests, conditional HTTP headers, a 20-second timeout and increasing delays after errors. Browser sleep and closures can cause missed articles. Manual refresh bypasses delays. A sleeping browser is not a continuous archive.
 
-Manifest host patterns allow requesting individual HTTP and HTTPS sites when subscribing or importing. Grants cover the site and can remain after unsubscribing. Manage grants in browser extension settings. rss.fitness does not inject scripts into sites. Publishers and redirect destinations receive normal web requests, including the device IP. Feed and article text requests omit cookies. Redirects or sites requiring authentication may fail. Prefer direct HTTPS feed links.
+Manifest host patterns allow requesting individual HTTP and HTTPS sites when subscribing or importing. Grants cover the site and can remain after unsubscribing. Manage grants in browser extension settings. RSS fitness does not inject scripts into sites. Publishers and redirect destinations receive normal web requests, including the device IP. Feed and article text requests omit cookies. Redirects or sites requiring authentication may fail. Prefer direct HTTPS feed links.
 
-Feed and article page responses are limited to 5 MB each. XML must be well formed. rss.fitness rebuilds formatting from allowed elements, excluding scripts, embedded frames and event handlers. Each entry can retain up to 256,000 characters of feed markup and a plain-text excerpt. Extracted articles above one million markup characters are rejected. Storage limits below apply to both feed entries and locally extracted articles.
+Feed and article page responses are limited to 5 MB each. XML must be well formed. RSS fitness rebuilds formatting from allowed elements, excluding scripts, embedded frames and event handlers. Each entry can retain up to 256,000 characters of feed markup and a plain-text excerpt. Extracted articles above one million markup characters are rejected. Storage limits below apply to both feed entries and locally extracted articles.
 
 ## Storage and cleanup
 
@@ -70,7 +70,7 @@ npx playwright install chromium firefox
 npm test
 ```
 
-Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v0.1.1** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
+Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v0.1.2** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
 
 Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check. Back up your library before changing extension identity, especially when moving from the earlier Firefox development ID.
 

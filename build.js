@@ -162,7 +162,7 @@ const apache = fs
 assert(apache.endsWith("END OF TERMS AND CONDITIONS"));
 fs.writeFileSync(
   "chrome/NOTICE.txt",
-  "rss.fitness — All rights reserved.\nMozilla Readability modified by rss.fitness to clone DOM nodes in place of HTML assignments.\n\n" +
+  "RSS fitness — All rights reserved.\nMozilla Readability modified by RSS fitness to clone DOM nodes in place of HTML assignments.\n\n" +
     notices +
     "\n\n" +
     apache +
@@ -184,12 +184,12 @@ for (const dir of ["chrome", "firefox", "edge", "safari"]) {
   const ff = dir === "firefox";
   const manifest = {
     manifest_version: 3,
-    name: "rss.fitness",
+    name: "RSS fitness",
     version,
     description:
       "A local RSS and Atom inbox with folders, stars and keyboard shortcuts.",
     icons,
-    action: { default_title: "Open rss.fitness", default_icon: icons },
+    action: { default_title: "Open RSS fitness", default_icon: icons },
     permissions: ["alarms"],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     background: ff

@@ -41,7 +41,7 @@ for (const target of ["chrome", "firefox", "edge", "safari", "source"]) {
     );
   assert.equal(manifest.version, version);
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.name, "rss.fitness");
+  assert.equal(manifest.name, "RSS fitness");
   assert.deepEqual(manifest.permissions, ["alarms"]);
   assert.deepEqual(manifest.optional_host_permissions, [
     "https://*/*",

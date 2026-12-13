@@ -527,10 +527,10 @@ async function readAccess() {
     broad.every((o) => granted.includes(o));
   $("#access").setAttribute("aria-checked", granted.length ? "true" : "false");
   $("#modeInfo").textContent = allSites
-    ? "Standard mode. rss.fitness can fetch feeds from any HTTP or HTTPS site. Turn this off to keep access for subscribed sites only."
+    ? "Standard mode. RSS fitness can fetch feeds from any HTTP or HTTPS site. Turn this off to keep access for subscribed sites only."
     : granted.length
       ? "Partial access. Turn this off to remove the remaining broad permission."
-      : "Privacy mode. rss.fitness asks for individual sites as you subscribe.";
+      : "Privacy mode. RSS fitness asks for individual sites as you subscribe.";
   if (wasAll !== allSites && open) {
     view = null;
     render();
@@ -637,7 +637,7 @@ function add() {
   );
   $("#accessHint").textContent = allSites
     ? "All-site access is enabled."
-    : "rss.fitness asks for permission when you add a new site.";
+    : "RSS fitness asks for permission when you add a new site.";
   $("#subscription").showModal();
 }
 $("#add").onclick = add;

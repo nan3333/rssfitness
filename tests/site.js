@@ -9,7 +9,7 @@ for (const file of ["chrome", "firefox", "source"]) {
   if (file !== "source")
     assert.equal(
       JSON.parse(Buffer.from(files["manifest.json"])).name,
-      "rss.fitness",
+      "RSS fitness",
     );
   for (const [name, buf] of Object.entries(files))
     assert.deepEqual(
@@ -24,8 +24,22 @@ for (const engine of [chromium, firefox]) {
       const page = await b.newPage({ viewport: { width, height: 900 } });
       await page.goto(pathToFileURL("site/index.html").href);
       assert.equal(
+        await page.locator("h1 em").textContent(),
+        "without the bulk.",
+      );
+      assert.equal(await page.locator("#how ol > li").count(), 3);
+      assert.equal(
+        await page.locator('a[href="#demo"]').textContent(),
+        "Live demo below",
+      );
+      assert.equal(await page.locator("#how h2").count(), 0);
+      assert.equal(
+        await page.locator(".privacy h2").textContent(),
+        "Additional info",
+      );
+      assert.equal(
         (await page.locator(".wordmark").textContent()).trim(),
-        "rss.fitness",
+        "RSS fitness",
       );
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForFunction(
@@ -82,13 +96,19 @@ for (const engine of [chromium, firefox]) {
         ],
       );
       assert.ok(
-        await page
-          .locator(".store img")
-          .evaluateAll(
-            (images) =>
-              images.length === 4 &&
-              images.every((img) => img.naturalWidth > 0),
-          ),
+        await page.locator(".store img").evaluateAll(
+          (images) =>
+            images.length === 4 &&
+            images.every((img) => {
+              const card = img.closest(".store").getBoundingClientRect();
+              const icon = img.getBoundingClientRect();
+              return (
+                img.naturalWidth > 0 &&
+                icon.width >= 56 &&
+                Math.abs(icon.x + icon.width / 2 - card.x - card.width / 2) < 1
+              );
+            }),
+        ),
       );
       assert.equal(
         await page.locator(".previewLink a").getAttribute("href"),
@@ -100,7 +120,7 @@ for (const engine of [chromium, firefox]) {
       await page.click("#themeToggle");
       assert.equal(await page.inputValue("#theme"), "light");
       await page.click("footer a");
-      assert.equal(await page.locator(".wordmark").innerText(), "rss.fitness");
+      assert.equal(await page.locator(".wordmark").innerText(), "RSS fitness");
     }
     console.log(engine.name(), "desktop and mobile site passed");
   } finally {

@@ -1,4 +1,4 @@
-# rss.fitness store worksheet
+# RSS fitness store worksheet
 
 Use [the listing](LISTING.md) for descriptions, links and reviewer steps. Select the free desktop extension option. The current build has no account, purchases, ads or sync. Reserve rights to project code. Choose a proprietary or all-rights-reserved option where offered. Keep third-party terms intact.
 

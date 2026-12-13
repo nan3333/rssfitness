@@ -89,7 +89,8 @@ h2 {
   line-height: 1.08;
 }
 h1 {
-  font-size: clamp(45px, 7.3vw, 88px);
+  font-size: clamp(40px, 7vw, 82px);
+  text-wrap: balance;
   margin: 14px 0 20px;
 }
 em {
@@ -262,6 +263,9 @@ h2 {
   margin: 0 0 26px;
 }
 .columns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 5%;
@@ -394,9 +398,10 @@ footer {
   margin: 28px 0;
 }
 .store {
-  display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 2px 14px;
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  gap: 4px;
   align-items: center;
   padding: 20px;
   background: light-dark(white, #241f1d);
@@ -411,9 +416,8 @@ footer {
   box-shadow: 0 5px 14px #7c351013;
 }
 .store img {
-  grid-row: 1/3;
-  width: 40px;
-  height: 40px;
+  width: 72px;
+  margin: 4px 0 8px;
 }
 .browserName {
   font-size: 18px;
@@ -424,8 +428,7 @@ footer {
   color: var(--accent);
 }
 .storeName {
-  grid-column: 1/-1;
-  margin-top: 16px;
+  margin-top: 8px;
   font-size: 14px;
   color: light-dark(#68554f, #cfbdb4);
 }
@@ -448,13 +451,11 @@ footer {
     gap: 9px;
   }
   .store {
-    grid-template-columns: 30px 1fr;
     padding: 13px;
-    gap: 2px 9px;
   }
   .store img {
-    width: 30px;
-    height: 30px;
+    width: 56px;
+    height: 56px;
   }
   .browserName {
     font-size: 16px;
