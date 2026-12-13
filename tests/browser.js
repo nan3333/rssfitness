@@ -26,7 +26,7 @@ const server = http.createServer((req, res) => {
     return res.end(
       "<!DOCTYPE html><html><body><article><h1>First story</h1><p>Inside the original article</p><p>" +
         "We visited the research station, explored its gardens and mapped the surrounding forests. ".repeat(
-          9,
+          3, // Exercise Readability's short-article retry path.
         ) +
         '</p><a href="/related">Related report</a><img src="/photo.png" alt="Photograph"><script>evil()</script><iframe src="/tracker"></iframe></article></body></html>',
     );
@@ -84,20 +84,45 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
+const edge = process.argv.includes("--edge");
 const d = path.resolve("test-output/extension");
 fs.mkdirSync("test-output", { recursive: true });
-fs.cpSync("chrome", d, { recursive: true });
+fs.cpSync(edge ? "edge" : "chrome", d, { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(d + "/manifest.json"));
 manifest.host_permissions = ["http://127.0.0.1/*"];
 fs.writeFileSync(d + "/manifest.json", JSON.stringify(manifest));
 const ctx = await chromium.launchPersistentContext(
   fs.mkdtempSync("test-output/p"),
   {
-    channel: "chromium",
+    channel: edge ? "msedge" : "chromium",
     args: ["--disable-extensions-except=" + d, "--load-extension=" + d],
   },
 );
 try {
+  const findings = [];
+  async function audit(label) {
+    if (!(await p.evaluate(() => !!window.axe)))
+      await p.evaluate(
+        fs.readFileSync("node_modules/axe-core/axe.min.js", "utf8"),
+      );
+    const issues = await p.evaluate(async () => {
+      const { violations } = await window.axe.run(document, {
+        runOnly: {
+          type: "tag",
+          values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+        },
+      });
+      return violations.map((v) => [
+        v.id,
+        v.nodes[0].target,
+        v.nodes[0].failureSummary,
+      ]);
+    });
+    if (issues.length) {
+      console.log(label, issues);
+      findings.push(label);
+    }
+  }
   const w =
     ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
   const p = await ctx.newPage();
@@ -110,6 +135,7 @@ try {
   assert.equal(await p.title(), "rss.fitness");
   assert.equal(await p.locator(".brand").textContent(), "rss.fitness");
   await p.waitForSelector("#welcome[open]");
+  await audit("welcome");
   await p.evaluate(() => {
     let origins = [];
     chrome.permissions.request = async (opts) => {
@@ -122,10 +148,12 @@ try {
   await click("#standard");
   await click("#settings");
   await p.waitForSelector("#access[aria-checked=true]");
+  await audit("settings");
   await p.evaluate(() => localStorage.removeItem("onboarded"));
   await p.reload();
   await click("#privateMode");
   await p.waitForSelector("#welcome", { state: "hidden" });
+  await audit("empty library");
   assert.equal(
     (await w.evaluate(() => chrome.alarms.get("poll"))).periodInMinutes,
     10,
@@ -147,10 +175,13 @@ try {
   await p.fill("#url", base);
   await p.selectOption("#folder", { label: "＋ New folder…" });
   await p.fill("#folderName", "News");
+  await audit("subscribe");
   await click("#subscription .primary");
   await check("#list", "First story");
+  await audit("inbox");
   await click(".row");
   await check(".body", "First paragraph");
+  await audit("article");
   assert.equal(await p.locator(".storyText strong").count(), 1);
   assert.equal(await p.locator(".storyText a[href],.storyText img").count(), 0);
   assert.equal(photos, 0);
@@ -181,9 +212,10 @@ try {
   assert.equal(trackers, 0);
   await p.emulateMedia({ colorScheme: "dark" });
   await p.waitForFunction(
-    () => getComputedStyle(document.body).backgroundColor === "rgb(17, 24, 34)",
+    () => getComputedStyle(document.body).backgroundColor === "rgb(25, 22, 21)",
   );
   await p.screenshot({ path: "test-output/dark-article.png" });
+  await audit("dark article");
   await click("#themeToggle");
   assert.equal(await p.inputValue("#theme"), "light");
   await click("#settings");
@@ -193,9 +225,10 @@ try {
     await p
       .locator("#options")
       .evaluate((n) => getComputedStyle(n).backgroundColor),
-    "rgb(25, 34, 48)",
+    "rgb(36, 31, 29)",
   );
   await p.screenshot({ path: "test-output/dark-settings.png" });
+  await audit("dark settings");
   await click("#options .close");
   await check(".storyText", "Inside the original article");
   const opened = ctx.waitForEvent("page");
@@ -203,6 +236,14 @@ try {
   const original = await opened;
   await original.waitForURL(base + "/original");
   await original.close();
+  await click("#settings");
+  await click("#shortcuts");
+  await click("#options .close");
+  await p.keyboard.press("s");
+  assert.equal(await p.locator(".star[aria-pressed=true]").count(), 0);
+  await click("#settings");
+  await click("#shortcuts");
+  await click("#options .close");
   await p.keyboard.press("s");
   await p.waitForSelector(".star[aria-pressed=true]");
   await click("#refresh");
@@ -317,6 +358,10 @@ try {
   await p.locator(".disclosure").press("Enter");
   await p.waitForSelector(".child:visible");
   await p.setViewportSize({ width: 390, height: 820 });
+  await click("#menu");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.isVisible("nav"), false);
+  assert.equal(await p.locator("#menu:focus").count(), 1);
   await click("#menu");
   await click("nav .group");
   assert.equal(await p.isVisible("nav"), false);
@@ -441,6 +486,7 @@ try {
   await click("#storage");
   await p.waitForSelector("#storageDialog[open]");
   await p.screenshot({ path: "test-output/storage.png" });
+  await audit("storage");
   await p.selectOption("#keep-unread", "30");
   await click("#storageDialog .close");
   await click("#options .close");
@@ -489,7 +535,12 @@ try {
     () => document.querySelectorAll("article").length === 1,
   );
   await p.waitForSelector('.star[aria-pressed="true"]');
-  console.log("Chrome extension workflows passed");
+  assert.deepEqual(findings, []);
+  console.log(
+    edge
+      ? "Edge extension workflows passed"
+      : "Chrome extension workflows passed",
+  );
 } finally {
   await ctx.close();
   server.close();

@@ -9,7 +9,13 @@
   </head>
   <body>
     <header>
-      <button id="menu" aria-label="Toggle sidebar">☰</button
+      <button
+        id="menu"
+        aria-label="Toggle sidebar"
+        aria-expanded="false"
+        aria-controls="sidebar"
+      >
+        ☰</button
       ><img src="icon128.png" alt="" /><span class="brand">rss.fitness</span
       ><button id="add" class="primary">＋ Subscribe</button
       ><span class="space"></span><button id="refresh">↻ Refresh</button
@@ -17,26 +23,26 @@
       ><button id="settings">Settings</button>
     </header>
     <main>
-      <aside>
-        <nav></nav>
+      <aside id="sidebar">
+        <nav aria-label="Feeds and folders"></nav>
         <button id="transfer">Import &amp; export</button>
       </aside>
       <section>
         <div class="bar">
-          <h1>All items</h1>
+          <h1 tabindex="-1">All items</h1>
           <span id="count"></span><span class="space"></span
           ><button id="edit">Edit feed</button
           ><button id="filter">Unread only</button
           ><button id="mark">Mark all read</button>
         </div>
-        <div id="warning"></div>
-        <div id="list"></div>
+        <div id="warning" role="status"></div>
+        <div id="list" role="region" aria-label="Articles"></div>
       </section>
     </main>
     <div id="toast" role="status" hidden></div>
-    <dialog id="subscription">
+    <dialog id="subscription" aria-labelledby="subscribeTitle">
       <form>
-        <h2>Subscribe</h2>
+        <h2 id="subscribeTitle">Subscribe</h2>
         <label
           >Feed or website URL<input
             id="url"
@@ -61,22 +67,24 @@
     <dialog id="welcome" aria-labelledby="welcomeTitle">
       <h2 id="welcomeTitle">Welcome to rss.fitness</h2>
       <p>
-        Choose how rss.fitness gets permission to fetch feeds. You can change
-        this in Settings.
+        Your library stays in this browser. To check for new posts, rss.fitness
+        requests your subscribed URLs from publishers about hourly while the
+        browser runs. Publishers can see your IP address. Change access and
+        image loading in Settings.
       </p>
       <button id="standard" class="choice">
         <strong>Standard · All sites</strong>Allow access to all HTTP and HTTPS
-        sites once so you can add feeds without further prompts.
+        sites once. Remote images load when you open a post.
       </button>
       <button id="privateMode" class="choice">
         <strong>Privacy · Individual sites</strong>Ask when adding a new site.
-        You can approve imported subscriptions together.
+        Approve imports together. Images wait until you request them.
       </button>
       <p role="alert"></p>
     </dialog>
-    <dialog id="editor">
+    <dialog id="editor" aria-labelledby="editTitle">
       <form>
-        <h2>Edit feed</h2>
+        <h2 id="editTitle">Edit feed</h2>
         <label>Name<input id="title" required /></label
         ><label>Folder<select id="move"></select></label>
         <label hidden
@@ -95,8 +103,8 @@
         </footer>
       </form>
     </dialog>
-    <dialog id="options">
-      <h2>Settings</h2>
+    <dialog id="options" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Settings</h2>
       <label
         >Theme<select id="theme">
           <option value="system">System</option>
@@ -137,6 +145,9 @@
         <button id="approve" class="primary">Continue</button>
       </div>
       <h3>Keyboard shortcuts</h3>
+      <button id="shortcuts" role="switch" aria-checked="true">
+        Single-key shortcuts
+      </button>
       <p>
         J / K · Next / previous &nbsp; Enter · Expand or close<br />M · Toggle
         read &nbsp; S · Star &nbsp; V · Open original

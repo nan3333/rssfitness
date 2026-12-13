@@ -1,5 +1,12 @@
 # rss.fitness changelog
 
+## 0.1.1 · Release candidate
+
+- Match the reader, extension icon and store artwork to the orange-red site.
+- Improve keyboard focus, screen reader labels and menu dismissal. Settings can disable single-letter shortcuts.
+- Explain background refresh during setup. Firefox declares publisher URL requests and targets desktop Firefox 142 or later.
+- Include full Apache terms and use DOM cloning for article extraction retries.
+
 ## 0.1.0 · Preview
 
 - Follow RSS and Atom sites in one chronological inbox with folders, stars, keyboard navigation and light or dark themes.

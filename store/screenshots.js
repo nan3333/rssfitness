@@ -129,10 +129,10 @@ try {
   const icon = fs.readFileSync("chrome/icon128.png").toString("base64");
   await tile.setViewportSize({ width: 440, height: 280 });
   await tile.setContent(`<!doctype html><style>
-  body{background:#101d36;color:#fff;margin:0;font:600 24px system-ui;padding:35px}
+  body{background:#241914;color:#fff;margin:0;font:600 24px system-ui;padding:35px}
   header{display:flex;align-items:center;gap:11px;letter-spacing:-1px}
   h1{font-size:46px;letter-spacing:-2.2px;line-height:1.07;margin-top:37px}
-  em{font:italic 51px Georgia,serif;color:#a9caff}
+  em{font:italic 51px Georgia,serif;color:#ff905e}
   </style><header><img width="36" src="data:image/png;base64,${icon}">rss.fitness</header>
   <h1>Your feeds,<br><em>in order.</em></h1>`);
   await tile.screenshot({ path: "store/screenshots/promo.png" });

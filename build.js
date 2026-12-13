@@ -16,36 +16,65 @@ fs.mkdirSync(destination, { recursive: true });
 const checksums = [];
 const icons = {};
 fs.mkdirSync("site", { recursive: true });
-for (const size of [16, 32, 48, 128]) {
+// Supersample the RSS mark. The 128px store image includes a 16px safe area.
+function icon(size, padding = 0) {
   const png = new PNG({ width: size, height: size });
+  const samples = size <= 48 ? 8 : 4;
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
-      const i = 4 * (y * size + x),
-        a = (x + 0.5) / size,
-        b = (y + 0.5) / size;
-      const inside =
-        Math.hypot(
-          Math.max(0, Math.abs(a - 0.5) - 0.3),
-          Math.max(0, Math.abs(b - 0.5) - 0.3),
-        ) < 0.2;
-      const white =
-        a > 0.21 &&
-        a < (b > 0.6 ? 0.62 : 0.79) &&
-        [0.29, 0.5, 0.71].some((v) => Math.abs(b - v) < 0.053);
+      let alpha = 0,
+        white = 0;
+      for (let j = 0; j < samples; j++)
+        for (let k = 0; k < samples; k++) {
+          const a = (x + (k + 0.5) / samples - padding) / (size - 2 * padding);
+          const b = (y + (j + 0.5) / samples - padding) / (size - 2 * padding);
+          if (
+            Math.hypot(
+              Math.max(0, Math.abs(a - 0.5) - 0.26),
+              Math.max(0, Math.abs(b - 0.5) - 0.26),
+            ) > 0.24
+          )
+            continue;
+          alpha++;
+          const dx = a - 0.225,
+            dy = 0.775 - b,
+            r = Math.hypot(dx, dy);
+          if (
+            r < 0.09 ||
+            [0.295, 0.55].some(
+              (radius) =>
+                Math.hypot(
+                  Math.min(0, dx),
+                  Math.min(0, dy),
+                  Math.hypot(Math.max(0, dx), Math.max(0, dy)) - radius,
+                ) < 0.066,
+            )
+          )
+            white++;
+        }
+      const mix = white / (alpha || 1);
+      const color = [
+        244 - (26 * y) / size,
+        83 - (32 * y) / size,
+        19 - (7 * y) / size,
+      ];
       png.data.set(
-        white ? [255, 255, 255, 255] : [34, 89, 204, inside ? 255 : 0],
-        i,
+        [
+          ...color.map((c) => Math.round(c + (255 - c) * mix)),
+          Math.round((255 * alpha) / samples ** 2),
+        ],
+        4 * (y * size + x),
       );
     }
+  return PNG.sync.write(png);
+}
+fs.mkdirSync("chrome", { recursive: true });
+for (const size of [16, 32, 48, 128]) {
   icons[size] = "icon" + size + ".png";
-  fs.mkdirSync("chrome", { recursive: true });
-  fs.writeFileSync("chrome/" + icons[size], PNG.sync.write(png));
+  fs.writeFileSync("chrome/" + icons[size], icon(size, size === 128 ? 16 : 0));
 }
-const siteIcon = PNG.sync.read(fs.readFileSync("chrome/icon128.png"));
-for (let i = 0; i < siteIcon.data.length; i += 4) {
-  if (siteIcon.data[i] !== 255) siteIcon.data.set([235, 65, 16], i);
-}
-fs.writeFileSync("site/icon.png", PNG.sync.write(siteIcon));
+fs.writeFileSync("site/icon.png", icon(128));
+fs.writeFileSync(destination + "/store-icon-300.png", icon(300));
 fs.mkdirSync("site/browsers", { recursive: true });
 const browserIcons = ["chrome", "edge", "firefox", "safari"].map((name) => {
   const file = "site/browsers/" + name + ".png";
@@ -61,14 +90,53 @@ await build({
   outdir: "chrome",
   target: "es2022",
   legalComments: "inline",
+  // Readability operates only on our detached allowlisted document. Preserve
+  // its retry logic without parsing markup again or copying raw noscript HTML.
+  plugins: [
+    {
+      name: "readability-dom-copy",
+      setup(builder) {
+        builder.onLoad({ filter: /[\\/]Readability\.js$/ }, ({ path }) => {
+          let code = fs.readFileSync(path, "utf8");
+          for (const [original, replacement] of [
+            [
+              "var pageCacheHtml = page.innerHTML;",
+              "var cachedPage = page.cloneNode(true);",
+            ],
+            [
+              "page.innerHTML = pageCacheHtml;",
+              "page.replaceChildren(...Array.from(cachedPage.cloneNode(true).childNodes));",
+            ],
+            [
+              "tmp.innerHTML = noscript.innerHTML;",
+              "tmp.replaceChildren(...Array.from(noscript.cloneNode(true).childNodes));",
+            ],
+          ]) {
+            assert(
+              code.includes(original),
+              "Review updated Mozilla Readability before packaging",
+            );
+            code = code.replace(original, replacement);
+          }
+          return { contents: code, loader: "js" };
+        });
+      },
+    },
+  ],
 });
 const { packages } = JSON.parse(fs.readFileSync("package-lock.json"));
 const notices = Object.keys(packages)
   .filter((p) => p && !packages[p].dev)
   .map((p) => {
     const name = fs.readdirSync(p).find((f) => /^licen[cs]e/i.test(f));
+    assert(name || p === "node_modules/saxes", "Missing license for " + p);
     return (
       p +
+      " " +
+      packages[p].version +
+      " (" +
+      packages[p].license +
+      ")" +
       "\n" +
       (name
         ? fs.readFileSync(p + "/" + name, "utf8")
@@ -87,7 +155,19 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.`)
     );
   })
   .join("\n\n");
-fs.writeFileSync("chrome/NOTICE.txt", notices);
+const apache = fs
+  .readFileSync("node_modules/playwright/LICENSE", "utf8")
+  .split("   APPENDIX:")[0]
+  .trimEnd();
+assert(apache.endsWith("END OF TERMS AND CONDITIONS"));
+fs.writeFileSync(
+  "chrome/NOTICE.txt",
+  "rss.fitness — All rights reserved.\nMozilla Readability modified by rss.fitness to clone DOM nodes in place of HTML assignments.\n\n" +
+    notices +
+    "\n\n" +
+    apache +
+    "\n",
+);
 for (const file of ["reader.css", "reader.html"])
   fs.copyFileSync("src/" + file, "chrome/" + file);
 fs.copyFileSync("site/theme.js", "chrome/theme.js");
@@ -125,8 +205,8 @@ for (const dir of ["chrome", "firefox", "edge", "safari"]) {
     manifest.browser_specific_settings = {
       gecko: {
         id: "{181a4397-ba7a-4127-bd2b-1d6e7bfeaebc}",
-        strict_min_version: "140.0",
-        data_collection_permissions: { required: ["none"] },
+        strict_min_version: "142.0",
+        data_collection_permissions: { required: ["browsingActivity"] },
       },
     };
   }
@@ -174,6 +254,7 @@ pack("source", [
   "tests/migration.js",
   "tests/site.js",
   "tests/packages.js",
+  "tests/upgrade.js",
   "site/demo.js",
   "site/index.html",
   "site/style.css",

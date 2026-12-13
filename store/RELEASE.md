@@ -4,6 +4,8 @@ Successful pushes to main deploy the static site to GitHub Pages after tests pas
 
 ## Prepare
 
+Read [the submission worksheet](SUBMISSION.md) before completing the store forms. Run `npm run lint:firefox` after building. With Microsoft Edge installed run `npm run test:edge`. Keep the original 0.1.0 Chrome and Edge ZIPs under `release/v0.1.0/` for `npm run test:upgrade` and `npm run test:upgrade -- --edge`. These checks use the same unpacked path in a fresh persistent profile and verify both versions can export the saved library.
+
 1. On a clean branch, change the version with `npm version 0.1.1 --no-git-tag-version` (example) and update [the changelog](../CHANGELOG.md). Keep three numeric components. Use the same version everywhere.
 2. Run `npm ci`, `npx playwright install chromium firefox`, then `npm test`. With browsers installed, run `node store/screenshots.js` from the repository root to refresh the two sample captures in an isolated profile. Inspect images, listings and permission disclosures.
 3. Test a real upgrade in disposable profiles. Export a full backup before replacing an unpacked build. Store installs can have a different extension identity and cannot automatically see the unpacked build's IndexedDB. Check that the backup restores stars, folders and reading progress before removing the old build.
@@ -11,6 +13,8 @@ Successful pushes to main deploy the static site to GitHub Pages after tests pas
 5. Merge after the hosted checks pass. For public contributions use pull requests without secrets. The build job has read-only repository permissions. Never include personal feeds, browser profiles, signing keys or publisher credentials.
 
 ## Stage a draft
+
+Run `node store/prepare.js` after building to validate image dimensions and collect the listing, worksheet and artwork in the version folder under `review/`. Actions includes this folder in the test artifact. Only the appropriate browser ZIP goes into each extension upload field.
 
 - Main pushes, pull requests and manual runs produce a 14-day Actions artifact with unsigned packages and checksums. No tag is created.
 - Only when ready, create an annotated tag for the tested main commit, for example `git tag -a v0.1.1 -m "rss.fitness 0.1.1"`, then explicitly push that tag with `git push origin v0.1.1`. Tagging triggers a new build. Tags must match package.json.

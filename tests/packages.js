@@ -29,6 +29,16 @@ for (const target of ["chrome", "firefox", "edge", "safari", "source"]) {
     continue;
   }
   const manifest = JSON.parse(Buffer.from(archive["manifest.json"]));
+  assert.match(
+    Buffer.from(archive["NOTICE.txt"]).toString(),
+    /END OF TERMS AND CONDITIONS/,
+  );
+  if (target === "firefox")
+    assert.deepEqual(
+      manifest.browser_specific_settings.gecko.data_collection_permissions
+        .required,
+      ["browsingActivity"],
+    );
   assert.equal(manifest.version, version);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "rss.fitness");

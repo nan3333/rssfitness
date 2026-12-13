@@ -91,7 +91,9 @@ function go(s) {
   limit = 100;
   list.scrollTop = 0;
   document.body.classList.remove("show");
+  $("#menu").setAttribute("aria-expanded", "false");
   render();
+  $("h1").focus({ preventScroll: true });
 }
 const preferences = {
   reading: [
@@ -231,6 +233,7 @@ function render() {
   );
   function entry(text, s, group, cls = "", parent = nav) {
     const b = button("", () => go(s), cls + (scope === s ? " current" : ""));
+    if (scope === s) b.setAttribute("aria-current", "page");
     b.append(
       el("span", text),
       el("small", group.reduce((n, f) => n + counts.get(f), 0) || ""),
@@ -239,7 +242,7 @@ function render() {
   }
   entry("All items", "all", feeds);
   entry("☆  Starred", "star", []);
-  nav.append(el("h3", "Subscriptions"));
+  nav.append(el("div", "Subscriptions", "navHeading"));
   for (const g of groups()) {
     const group = feeds.filter((f) => f.folder === g);
     let contents = nav;
@@ -371,6 +374,7 @@ function render() {
     r.node = block;
     const star = button(i.star ? "★" : "☆", () => toggle(r, "star"), "star");
     star.title = i.star ? "Unstar" : "Star";
+    star.setAttribute("aria-label", "Star " + i.title);
     star.setAttribute("aria-pressed", i.star);
     const row = button("", () => expand(r), "row");
     row.setAttribute("aria-expanded", key === open);
@@ -382,6 +386,7 @@ function render() {
         : date.toLocaleDateString([], { month: "short", day: "numeric" }),
     );
     time.title = date.toLocaleString();
+    row.append(el("span", i.read ? "Read" : "Unread", "srOnly"));
     row.append(el("span", feed.title), el("strong", i.title), time);
     block.append(star, row);
     if (open === key) {
@@ -467,8 +472,21 @@ $("#filter").onclick = () => {
   localStorage.filter = unread ? "unread" : "all";
   go(scope);
 };
+const shortcuts = $("#shortcuts");
+shortcuts.setAttribute("aria-checked", localStorage.shortcuts !== "off");
+shortcuts.onclick = () => {
+  const enabled = shortcuts.getAttribute("aria-checked") !== "true";
+  localStorage.shortcuts = enabled ? "on" : "off";
+  shortcuts.setAttribute("aria-checked", enabled);
+};
 document.addEventListener("keydown", (e) => {
   if ($("dialog[open]") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === "Escape" && document.body.classList.contains("show")) {
+    $("#menu").click();
+    $("#menu").focus();
+    return;
+  }
+  if (e.key.length === 1 && localStorage.shortcuts === "off") return;
   const k = e.key.toLowerCase(),
     idx = rows.findIndex((r) => r.key === selected),
     r = rows[idx];
@@ -716,7 +734,11 @@ function options() {
   $("#options").showModal();
 }
 $("#settings").onclick = $("#transfer").onclick = options;
-$("#menu").onclick = () => document.body.classList.toggle("show");
+$("#menu").onclick = () => {
+  const expanded = document.body.classList.toggle("show");
+  $("#menu").setAttribute("aria-expanded", expanded);
+  if (expanded) $("nav button")?.focus();
+};
 document
   .querySelectorAll(".close")
   .forEach((b) => (b.onclick = () => b.closest("dialog").close()));

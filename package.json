@@ -1,8 +1,11 @@
 {
   "name": "rssfitness",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "rss.fitness local RSS and Atom reader",
   "scripts": {
+    "test:edge": "node tests/browser.js --edge",
+    "test:upgrade": "node tests/upgrade.js",
+    "lint:firefox": "npx --yes --package=web-ext@10.10.0 web-ext lint --source-dir firefox --warnings-as-errors",
     "test": "npm run build && node tests/packages.js && node --test tests/core.test.js && node tests/migration.js && node tests/browser.js && node tests/firefox.js && node tests/site.js",
     "build": "node build.js",
     "test:live": "node tests/live.js"
@@ -19,6 +22,7 @@
     "@browser-logos/edge": "^2.0.7",
     "@browser-logos/firefox": "^3.0.10",
     "@browser-logos/safari": "^2.1.0",
+    "axe-core": "4.14.1",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.4",
     "playwright": "^1.66.0",
