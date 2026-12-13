@@ -2,6 +2,18 @@ import fs from "node:fs";
 import { build } from "esbuild";
 import { PNG } from "pngjs";
 import { zipSync } from "fflate";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+const { version } = JSON.parse(fs.readFileSync("package.json"));
+assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+assert(
+  version !== "0.0.0" && version.split(".").every((n) => Number(n) <= 65535),
+);
+if (process.env.GITHUB_REF_TYPE === "tag")
+  assert.equal(process.env.GITHUB_REF_NAME, "v" + version);
+const destination = "release/v" + version;
+fs.mkdirSync(destination, { recursive: true });
+const checksums = [];
 const icons = {};
 fs.mkdirSync("site", { recursive: true });
 for (const size of [16, 32, 48, 128]) {
@@ -75,12 +87,12 @@ const common = [
   "reader.css",
   "NOTICE.txt",
 ];
-for (const dir of ["chrome", "firefox", "safari"]) {
+for (const dir of ["chrome", "firefox", "edge", "safari"]) {
   const ff = dir === "firefox";
   const manifest = {
     manifest_version: 3,
     name: "rss.fitness",
-    version: "0.1.0",
+    version,
     description:
       "A local RSS and Atom inbox with folders, stars and keyboard shortcuts.",
     icons,
@@ -99,47 +111,71 @@ for (const dir of ["chrome", "firefox", "safari"]) {
   if (ff) {
     manifest.browser_specific_settings = {
       gecko: {
-        id: "reader@local.invalid",
+        id: "{181a4397-ba7a-4127-bd2b-1d6e7bfeaebc}",
         strict_min_version: "140.0",
         data_collection_permissions: { required: ["none"] },
       },
     };
   }
   fs.writeFileSync(dir + "/manifest.json", JSON.stringify(manifest, null, 2));
-  if (dir !== "safari")
-    pack(
-      dir,
-      [...common, "manifest.json"].map((f) => dir + "/" + f),
-      dir.length + 1,
-    );
-}
-function pack(name, files, skip = 0) {
-  fs.writeFileSync(
-    "site/" + name + ".zip",
-    zipSync(
-      Object.fromEntries(files.map((f) => [f.slice(skip), fs.readFileSync(f)])),
-    ),
+
+  pack(
+    dir,
+    [...common, "manifest.json"].map((f) => dir + "/" + f),
+    dir.length + 1,
   );
 }
-pack(
-  "source",
-  ["src", "tests", "site"]
-    .flatMap((d) =>
-      fs.existsSync(d)
-        ? fs
-            .readdirSync(d)
-            .filter((f) => !f.endsWith(".zip"))
-            .map((f) => d + "/" + f)
-        : [],
-    )
-    .concat(
-      [
-        "README.md",
-        "NOTICE.md",
-        "build.js",
-        "package.json",
-        "package-lock.json",
-        ".gitignore",
-      ].filter((f) => fs.existsSync(f)),
-    ),
+function pack(name, files, skip = 0) {
+  const entries = files
+    .slice()
+    .sort()
+    .map((file) => [file.slice(skip), fs.readFileSync(file)]);
+  const bytes = zipSync(Object.fromEntries(entries), {
+    mtime: new Date(2000, 0, 1, 0, 0, 0),
+    level: 9,
+  });
+  const filename = "rssfitness-" + version + "-" + name + ".zip";
+  fs.writeFileSync(destination + "/" + filename, bytes);
+  checksums.push(
+    createHash("sha256").update(bytes).digest("hex") + "  " + filename,
+  );
+  if (["chrome", "firefox", "source"].includes(name))
+    fs.writeFileSync("site/" + name + ".zip", bytes);
+}
+// Explicit allowlist. A local file must never silently become part of a download.
+pack("source", [
+  "src/article.js",
+  "src/background.js",
+  "src/core.js",
+  "src/reader.css",
+  "src/reader.html",
+  "src/reader.js",
+  "src/retention.js",
+  "src/store.js",
+  "tests/browser.js",
+  "tests/core.test.js",
+  "tests/firefox.js",
+  "tests/live-articles.js",
+  "tests/live.js",
+  "tests/migration.js",
+  "tests/site.js",
+  "tests/packages.js",
+  "site/demo.js",
+  "site/index.html",
+  "site/style.css",
+  "site/theme.js",
+  "site/icon.png",
+  "site/privacy.html",
+  "README.md",
+  "NOTICE.md",
+  "CHANGELOG.md",
+  "build.js",
+  "package.json",
+  "package-lock.json",
+  ".gitignore",
+  ".gitattributes",
+]);
+fs.writeFileSync(
+  destination + "/SHA256SUMS.txt",
+  checksums.sort().join("\n") + "\n",
 );

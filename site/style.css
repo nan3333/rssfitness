@@ -384,3 +384,14 @@ footer {
     gap: 4px;
   }
 }
+.policy {
+  max-width: 720px;
+  padding: 42px 0;
+}
+.policy h1 {
+  font-size: 48px;
+}
+.policy h2 {
+  font-size: 25px;
+  margin: 32px 0 12px;
+}

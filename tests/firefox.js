@@ -38,7 +38,7 @@ const ctx = await firefox.launchPersistentContext(
       "devtools.debugger.force-local": true,
       "devtools.debugger.prompt-connection": false,
       "extensions.webextensions.uuids": JSON.stringify({
-        "reader@local.invalid": uuid,
+        [manifest.browser_specific_settings.gecko.id]: uuid,
       }),
     },
   },
