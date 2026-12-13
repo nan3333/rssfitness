@@ -66,6 +66,12 @@ for (const engine of [chromium, firefox]) {
       assert.equal(await page.locator(".story").count(), 0);
       await page.click(".cta");
       assert.ok(page.url().endsWith("#install"));
+      await page.click('a[href="privacy.html"]');
+      assert.equal(await page.locator("h1").textContent(), "Privacy");
+      await page.click("#themeToggle");
+      assert.equal(await page.inputValue("#theme"), "light");
+      await page.click("footer a");
+      assert.equal(await page.locator(".wordmark").innerText(), "rss.fitness");
     }
     console.log(engine.name(), "desktop and mobile site passed");
   } finally {

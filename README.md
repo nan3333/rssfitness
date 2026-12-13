@@ -1,13 +1,14 @@
 # rss.fitness
 
-A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted service or remote code. This is a development preview. See [usage rights](NOTICE.md).
+A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted service or remote code. This is a development preview. See [usage rights](NOTICE.md) and [privacy details](site/privacy.html).
 
+[Build status](https://github.com/nan3333/rssfitness/actions/workflows/build.yml) · [Changelog](CHANGELOG.md) · [Release guide](https://github.com/nan3333/rssfitness/blob/main/store/RELEASE.md)
 
 ## Run locally
 
 From a fresh Git checkout run `npm ci` and `npm run build` with Node 22 or newer. This generates the browser packages, site icon and download archives locally.
 
-- **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click rss.fitness in the extensions menu. Leave the folder in place. Edge uses the same files at `edge://extensions`.
+- **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click rss.fitness in the extensions menu. Leave the folder in place. In Edge, use **edge** at `edge://extensions`.
 - **Firefox 140+** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select **firefox/manifest.json**. Temporary installations end at browser restart. Export a backup before restarting.
 - **Safari** — The **safari** directory is untested input for [Apple's Safari web extension packager](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari). On macOS with Xcode, run `xcrun safari-web-extension-packager ./safari` and review compatibility warnings before building and testing the generated app. No signed app or Xcode project is included.
 - **Website** — Open **site/index.html** directly. The interactive sample uses fictional articles. Everything in the site directory works offline. The site links to the public repository and includes a downloadable source archive.
@@ -69,7 +70,9 @@ npx playwright install chromium firefox
 npm test
 ```
 
-Build regenerates **chrome**, **firefox**, **safari**, website icons and the three local ZIPs. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. No build step uploads anything. Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check.
+Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v0.1.0** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
+
+Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check. Back up your library before changing extension identity, especially when moving from the earlier Firefox development ID.
 
 Run `npm run test:live` separately for a read-only compatibility check against 20 public feeds. Third-party availability varies. The default tests use no public feed endpoints.
 
