@@ -1,6 +1,6 @@
 # Release runbook
 
-The repository builds preview packages. There is no automatic submission to a browser store or website deployment.
+Successful pushes to main deploy the static site to GitHub Pages after tests pass. Pull requests, manual runs and tags skip deployment. Browser store submission remains manual.
 
 ## Prepare
 
@@ -31,4 +31,4 @@ Safari input is not an installable app. The Firefox preview previously used a te
 
 ## Publication boundary
 
-For static hosting build from a clean checkout and deploy only the generated `site/` directory. The download ZIP uses an explicit source list. Update it when adding required build files. The repository reserves rights to the project code. Check third-party notices and publisher details before release.
+The workflow stages public HTML, styles, scripts and icons from `site/` in `_site/`. Update the staging list when adding website assets. Development ZIPs stay in the package artifact. The source ZIP has its own file list in `build.js`. The repository reserves rights to the project code. Check third-party notices and publisher details before release.
