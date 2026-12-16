@@ -1,6 +1,7 @@
 import { parse, discover, origin, merge } from "./core.js";
-import { list, update, clean } from "./store.js";
+import { list, update, clean, getProSession } from "./store.js";
 import { day } from "./retention.js";
+import { syncNow } from "./pro-sync.js";
 const api = globalThis.browser || chrome;
 const reader = api.runtime.getURL("reader.html");
 api.action.onClicked.addListener(async () => {
@@ -14,8 +15,8 @@ async function fetchFeed(link, previous = {}) {
   if (!(await api.permissions.contains({ origins: [origin(link)] })))
     throw Error("Site access needed. Select this feed and grant access.");
   const headers = {};
-  const upgrade =
-    previous.items?.some((i) => i.markup === undefined) && !previous.rich;
+  // Reparse once even when an unchanged feed predates media support.
+  const upgrade = !previous.mediaParsed;
   if (!upgrade && previous.etag) headers["If-None-Match"] = previous.etag;
   if (!upgrade && previous.last) headers["If-Modified-Since"] = previous.last;
   const res = await fetch(link, {
@@ -90,6 +91,7 @@ async function refresh(f, probe = false) {
       return {
         ...current,
         rich: true,
+        mediaParsed: true,
         etag: data.etag ?? (data.items ? null : current.etag),
         last: data.last ?? (data.items ? null : current.last),
         checked: Date.now(),
@@ -116,10 +118,16 @@ async function refresh(f, probe = false) {
   }
 }
 async function run(force = false, only) {
-  const queue = (await list()).filter((f) =>
+  const queue = (await list()).filter((f) => !f.pro).filter((f) =>
     only ? f.url === only : force || !(f.due > Date.now()),
   );
-  if (!queue.length) return { ok: true };
+  if (!queue.length) {
+    if (await getProSession().catch(() => null)) {
+      await syncNow().catch(() => {});
+      if (!force) api.runtime.sendMessage({ action: "changed" }).catch(() => {});
+    }
+    return { ok: true };
+  }
   async function consume() {
     while (queue.length) {
       const f = queue.shift();
@@ -133,10 +141,15 @@ async function run(force = false, only) {
   }
   await Promise.all(Array.from({ length: 4 }, consume));
   await clean("limits");
+  if (await getProSession().catch(() => null)) await syncNow().catch(() => {});
   if (!force) api.runtime.sendMessage({ action: "changed" }).catch(() => {});
   return { ok: true };
 }
 api.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg.action === "pro-session-invalid") {
+    api.runtime.sendMessage({ action: "pro-signed-out" }).catch(() => {});
+    return;
+  }
   if (sender.url !== reader) return;
   const job =
     msg.action === "add"

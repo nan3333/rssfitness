@@ -1,0 +1,35 @@
+# RSS fitness Pro
+
+This is the public-source Pro web app, API and feed worker. See the [deployment guide](DEPLOY.md) for the staging procedure, release checks and remaining launch gates.
+
+The free extension and Pro use one extension. Signed-out users continue on IndexedDB; signing in opts that same installation into its account's Neon library. Neon stores Pro article data and reading state as well as feed instructions. Every account is for one person. Public feed entries may be shared in the catalog, with each person's memberships and state isolated. Publisher-provided private RSS (for example a paid creator feed) is encrypted and account-isolated; private/local-network feeds are not supported. The extension asks the user to review each local feed before transfer and keeps an account-keyed cache and offline outbox.
+
+## Local setup
+
+1. Create a disposable Neon database and two restricted login roles. Follow [database setup](DEPLOY.md#database-setup) to apply schema and grants with the migration runner.
+2. Install the root dependencies with `npm ci`, then change into `pro`.
+3. Copy `.env.example` to `.env.local`; use test-only Clerk and Stripe settings. Set `DATABASE_URL` and `DATABASE_URL_WORKER` to complete Neon connection URIs for their respective LOGIN roles, including each role's username and password. Never put real credentials in the repository or extension package.
+4. Run `npm ci`, then `npm run dev`. Run `npm run worker` in a separate process with the worker database role and matching local encryption key.
+5. Configure Stripe test-mode subscription prices and the signed webhook endpoint at `/api/webhooks/stripe`. The extension origin is requested only when the user chooses Connect.
+
+For the Dashboard setup, local webhook forwarding, and a complete subscription test, follow [STRIPE_SANDBOX.md](STRIPE_SANDBOX.md).
+
+For development at `http://localhost:3000`, run `npm run build:local` from the repository root. This updates the unpacked browser folders, local downloads and ZIPs under `release/local/v<version>/`. Reload the unpacked extension and reopen the reader after rebuilding. The server address is compiled into the extension.
+
+For another deployment, set `PRO_ORIGIN` before running `npm run build`. The default build points at `https://rss.fitness`. `PRO_ORIGIN` is public endpoint configuration, never a secret.
+
+Public feeds are shared catalog content; memberships and reading state are account-scoped. Private RSS rows, content, jobs and encrypted source secrets are keyed by account. The worker must process private jobs under the job's account context. The app and worker use distinct database roles. The service enforces 100 total active feed memberships per account and at most 25 private feeds; collection defaults to hourly and fetch responses are limited to 5 MB.
+
+The Pro surface is disabled until provider settings are configured. Checkout trusts only server-selected monthly/yearly Stripe price IDs. Entitlements change only from verified subscription webhooks after retrieving current Stripe subscription state. The proposed 250 MB/account cloud-content ceiling is a paid-pilot guardrail and is not yet enforced by this scaffold; do not launch billing until quota enforcement and starred-item behavior are implemented and examined. Search/history, cloud recovery/export and offline downloads also remain release work. Never enable production credentials until account isolation, webhook ordering, private URL secrecy, safe fetching and the user's focused running-system journeys are independently examined.
+
+## Verification approach
+
+CI validates extension packages, Pro builds, schema setup, isolation and unauthenticated HTTP behavior. Do not add a broad, slow browser matrix to GitHub Actions. Before any production data or payments, a verifier other than the implementation author must use a clean staging deployment with synthetic accounts and feeds to examine the running web app, extension, API, database RLS and separate worker. Prioritize free mode with zero Pro traffic, same-extension sign-in and sync, offline edit replay, two-account isolation, private-feed secret handling and deletion, account switching/revocation, and Stripe test checkout/webhook transitions. Capture observed behavior and database evidence. Agent-written unit tests are optional, narrow supporting evidence and never the only proof. No such independent examination has been done yet.
+
+### Local private feed testing
+
+For localhost use PUBLIC_APP_URL=http://localhost:3000 and a random 32-byte LOCAL_FEED_KEY encoded as 64 lowercase hex characters in the ignored pro/.env.local. Restart both processes together. Hosted deployments use a separate FEED_KEYRING as described in [DEPLOY.md](DEPLOY.md). Only personal feed links and publisher-issued bearer tokens are supported. Never enter a publisher password.
+
+### Subscription organization
+
+Drag feeds onto a folder name to file them, between entries to reorder, or onto the top-level target to ungroup. Settings → Subscriptions → Organize subscriptions offers keyboard controls and folder renaming. Pro stores the order of enrolled feed IDs in account_settings. The extension keeps local subscriptions on the device.

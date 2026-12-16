@@ -1,6 +1,23 @@
 import { Readability } from "@mozilla/readability";
-import { parseDocument } from "htmlparser2";
-import { url } from "./core.js";
+import { parseDocument, DomUtils as dom } from "htmlparser2";
+import { mediaKind, url } from "./core.js";
+
+// A Patreon post URL is a web page, not the authenticated podcast feed.
+// Neither article fetcher has the reader's Patreon browser session.
+export function isPatreonPost(link) {
+  try {
+    const { hostname } = new URL(link);
+    return /(^|\.)patreon\.com\.?$/i.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isPatreonPrompt(html) {
+  return !!html && /to access this whole post,? join patreon today/i.test(
+    html.slice(0, 4096).replace(/<[^>]+>/g, " ").replace(/(?:&nbsp;|\s)+/gi, " "),
+  );
+}
 
 // Build an allowlisted tree in a document with no browsing context. Never
 // attach publisher markup directly, even for previously cached articles.
@@ -93,7 +110,50 @@ function safeTree(html, base, extract = false, extras = []) {
   for (const src of extras) add({ name: "img", attribs: { src } }, doc.body, 0);
   return doc;
 }
-export function renderStory(container, item, feed, full, photos, reveal) {
+// Rebuild native players from URLs only. Never adopt publisher controls,
+// scripts, autoplay, tracking posters or embedded frames.
+export function renderMedia(container, markup, base) {
+  container.replaceChildren();
+  if (!markup || !/<(?:audio|video|a)\b/i.test(markup)) return;
+  const seen = new Set();
+  const nodes = dom.findAll(n => ["audio", "video", "a"].includes(n.name),
+    parseDocument(markup).children);
+  for (const node of nodes) {
+    if (container.childElementCount >= 8) break;
+    const link = node.name === "a";
+    const kind = link ? mediaKind(node.attribs.href || "", node.attribs.type) : node.name;
+    if (!kind) continue;
+    const sources = link ? [node.attribs.href] : [
+      node.attribs.src, ...node.children.filter(n => n.name === "source").map(n => n.attribs.src),
+    ];
+    const player = document.createElement(kind);
+    player.controls = true;
+    player.preload = "none";
+    if (kind === "video") player.playsInline = true;
+    const label = kind === "video" ? "Video" : "Audio";
+    player.setAttribute("aria-label", label + " attachment");
+    for (const raw of sources) {
+      const src = url(raw, base);
+      if (!src || seen.has(src) || player.childElementCount >= 8) continue;
+      seen.add(src);
+      const source = document.createElement("source");
+      source.src = src;
+      player.append(source);
+    }
+    if (!player.childElementCount) continue;
+    const failed = () => {
+      const message = document.createElement("div");
+      message.setAttribute("role", "status");
+      message.textContent = label + " unavailable. Try opening the original post.";
+      player.replaceWith(message);
+    };
+    player.onerror = failed;
+    player.lastElementChild.onerror = failed;
+    container.append(player);
+  }
+}
+
+export function renderStory(container, item, feed, full, photos, reveal, hasMedia = false) {
   const html = full ? item.full : item.markup;
   const doc = safeTree(
     html || "",
@@ -121,7 +181,7 @@ export function renderStory(container, item, feed, full, photos, reveal) {
     delete img.dataset.source;
   }
   container.replaceChildren(...doc.body.childNodes);
-  if (!container.textContent.trim() && !container.querySelector("img"))
+  if (!hasMedia && !container.textContent.trim() && !container.querySelector("img"))
     container.textContent = images.length
       ? "This entry contains images."
       : "Read the full article on the publisher’s site.";
@@ -155,10 +215,16 @@ export async function extractArticle(link) {
     }
     html += decoder.decode(value, { stream: true });
   }
-  const doc = safeTree(html + decoder.decode(), res.url, true);
+  return extractHtml(html + decoder.decode(), res.url);
+}
+
+export function extractHtml(html, base) {
+  const doc = safeTree(html, base, true);
   const article = new Readability(doc, { maxElemsToParse: 30000 }).parse();
   if (!article?.content || article.textContent.trim().length < 120)
     throw Error("No readable article found.");
+  if (isPatreonPrompt(article.textContent))
+    throw Error("Open the original post to read it on Patreon.");
   if (article.content.length > 1000000)
     throw Error("Article too large to save.");
   return article.content;

@@ -1,0 +1,45 @@
+// Build a Vercel inline deployment from allowlisted sources, never .env or local downloads.
+import fs from "node:fs";
+import path from "node:path";
+
+export function stagingFiles(jobs) {
+  const paths = [
+    "package.json", "package-lock.json", "pro/package.json", "pro/package-lock.json",
+    "pro/app/api/cron/collect/route.js", "pro/app/api/webhooks/stripe/route.js",
+  ];
+  const dirs = ["pro/lib", "pro/worker", "packages/reader-core"];
+  if (!jobs) {
+    paths.push("build.js", "pro/public/icon.png", "pro/next.config.mjs", "pro/proxy.js",
+      "pro/scripts/stage-site.js", "site/index.html", "site/privacy.html", "site/demo.js",
+      "site/theme.js", "site/style.css", "src/reader.css");
+    dirs.push("pro/app", "src");
+  }
+  for (const dir of dirs) {
+    for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name).replaceAll("\\", "/");
+      if (!entry.isFile() || !/\.(js|jsx|css)$/.test(file) || file.includes("node_modules")) continue;
+      if (dir === "src" && !/^src\/(reader-.*|article\.js|core\.js|library\.js|sidebar\.js)$/.test(file)) continue;
+      paths.push(file);
+    }
+  }
+  const files = [...new Set(paths)].map(file => {
+    if (path.resolve(file) !== fs.realpathSync(file) || file.includes(".env"))
+      throw Error("Unexpected staging source");
+    const encoding = file.endsWith(".png") ? "base64" : "utf-8";
+    return { file, encoding, data: fs.readFileSync(file, encoding) };
+  });
+  const config = JSON.parse(fs.readFileSync("pro/vercel.json", "utf8"));
+  if (jobs) {
+    config.buildCommand = "npm run build";
+    config.installCommand = 'test "$STAGING_JOBS" = 1 && ' + config.installCommand;
+    config.crons = [{ path: "/api/cron/collect", schedule: "*/5 * * * *" }];
+    files.push({file:"pro/next.config.mjs",encoding:"utf-8",data:
+      'import path from "node:path"; export default {turbopack:{root:path.resolve("..")},serverExternalPackages:["pg"],poweredByHeader:false};'});
+  } else {
+    config.installCommand = 'test "$VERCEL_ENV" = preview && ' + config.installCommand;
+    delete config.crons;
+  }
+  files.push({file:"pro/vercel.json",encoding:"utf-8",data:JSON.stringify(config)});
+  return {files, projectSettings: {rootDirectory:"pro",sourceFilesOutsideRootDirectory:true,
+    framework:"nextjs",nodeVersion:"22.x",installCommand:config.installCommand,buildCommand:config.buildCommand}};
+}

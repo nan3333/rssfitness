@@ -6,7 +6,10 @@
   function apply(value) {
     choice = ["dark", "light"].includes(value) ? value : "system";
     const dark = choice === "system" ? system.matches : choice === "dark";
-    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    const scheme = dark ? "dark" : "light";
+    document.documentElement.style.colorScheme = scheme;
+    if (document.body) document.body.style.colorScheme = scheme;
+    document.querySelector(".readerApp")?.style.setProperty("color-scheme", scheme);
     const toggle = document.getElementById("themeToggle");
     if (!toggle) return;
     document.getElementById("theme").value = choice;

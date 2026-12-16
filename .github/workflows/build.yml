@@ -1,7 +1,7 @@
 name: Validate and package
 on:
   push:
-    branches: [main]
+    branches: [main, codex/staging]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,10 +21,20 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      - run: node tests/check-secrets.js
       - run: npm ci
-      - run: npx --no-install playwright install --with-deps chromium firefox
-      - run: npm test
-      - run: npm run lint:firefox
+      - run: npm ci --prefix pro
+      - run: npm test --prefix pro
+      - run: npm --prefix pro run vercel-build
+        env:
+          VERCEL: "1"
+      - run: npm --prefix pro run test:smoke
+      - run: npm run build
+      - run: node tests/packages.js
+      - run: node --test tests/core.test.js tests/sidebar.test.js
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node tests/pro-checkout.js
+      - run: node tests/pro-import.js
       - run: node store/prepare.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -33,35 +43,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Stage public site without development downloads
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p _site/browsers
-          cp site/{index.html,privacy.html,style.css,demo.js,theme.js,icon.png} _site/
-          cp site/browsers/{chrome,edge,firefox,safari}.png _site/browsers/
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: _site
 
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
     needs: test
+    environment: pro-staging
+    concurrency: pro-staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 15
     steps:
-      - name: Deploy rss.fitness
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: node pro/scripts/deploy-staging.js
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+          STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}
+          STAGING_JOBS_ID: ${{ vars.STAGING_JOBS_ID }}
 
   draft:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

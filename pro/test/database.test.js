@@ -1,0 +1,118 @@
+import { claimPrivateJobs } from "../worker/collect.js";
+import { libraryPage } from "../lib/server/library.js";
+import { readLibrary } from "../../src/library.js";
+import { saveEntries } from "../worker/entries.js";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { migrate } from "../db/migrate.js";
+
+test("fresh database, repeat run, tenant separation, worker grants and migration drift", async (t) => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  t.after(() => db.close());
+  await db.exec("CREATE ROLE web_login LOGIN; CREATE ROLE job_login LOGIN");
+  const applied = [];
+  await migrate(db, { log: (n) => applied.push(n) });
+  assert.ok(applied.length >= 3);
+  await migrate(db, { appLogin: "web_login", workerLogin: "job_login" });
+  assert.equal(
+    (await db.query("SELECT pg_has_role('web_login','pro_app','member') AS ok"))
+      .rows[0].ok,
+    true,
+  );
+  await assert.rejects(
+    migrate(db, { appLogin: "job_login", workerLogin: "web_login" }),
+    /Unsafe runtime login/,
+  );
+  await migrate(db, { log: () => assert.fail("ran twice") });
+  const id = crypto.randomUUID(),
+    other = crypto.randomUUID();
+  await db.exec(`SET ROLE pro_app; SET app.account_id='${id}';
+ INSERT INTO accounts(id) VALUES ('${id}');
+ INSERT INTO folders(account_id,name) VALUES ('${id}','Books');`);
+  assert.equal((await db.query("SELECT * FROM folders")).rows.length, 1);
+  await db.exec(`SET app.account_id='${other}'`);
+  assert.equal((await db.query("SELECT * FROM folders")).rows.length, 0);
+  await assert.rejects(
+    db.query("INSERT INTO folders(account_id,name) VALUES ($1,'Other')", [id]),
+    { code: "42501" },
+  );
+  await db.exec("RESET ROLE; SET ROLE pro_worker");
+  await assert.rejects(db.query("SELECT * FROM accounts"), { code: "42501" });
+  const publicId = crypto.randomUUID();
+  await db.query(
+    "INSERT INTO public_feeds(id,normalized_url) VALUES ($1,'https://example.test/feed')",
+    [publicId],
+  );
+  const item = { id: "a".repeat(64), title: "Test", date: 1, body: "Hello" };
+  await saveEntries(db, null, publicId, [item, item], false);
+  await saveEntries(db, null, publicId, [{ ...item, title: "New" }], false);
+  assert.deepEqual((await db.query("SELECT title FROM public_entries")).rows, [
+    { title: "New" },
+  ]);
+  await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${id}'`);
+  const privateId = crypto.randomUUID();
+  await db.query(
+    "INSERT INTO private_feeds(account_id,id,encrypted_url,wrapped_data_key,kms_key_id) VALUES ($1,$2,'test','test','localhost-aes-gcm-v1')",
+    [id, privateId],
+  );
+  const previewId = crypto.randomUUID();
+  await db.query("INSERT INTO private_feeds(account_id,id,encrypted_url,wrapped_data_key,kms_key_id) VALUES ($1,$2,'test','test','preview:v1')", [id, previewId]);
+  await db.query("INSERT INTO private_feed_jobs(account_id, feed_id) VALUES ($1,$2),($1,$3)", [id, privateId, previewId]);
+  await db.exec("RESET ROLE; SET ROLE pro_worker; BEGIN");
+  process.env.VERCEL_ENV = "preview";
+  assert.deepEqual((await claimPrivateJobs(db)).map(r => r.feed_id), [previewId]);
+  delete process.env.VERCEL_ENV;
+  assert.deepEqual((await claimPrivateJobs(db)).map(r => r.feed_id), [privateId]);
+  await db.exec("COMMIT");
+  await saveEntries(db, id, privateId, [item], true);
+  assert.equal(
+    (await db.query("SELECT * FROM private_entries")).rows.length,
+    1,
+  );
+  await db.exec(`SET app.account_id='${other}'`);
+  assert.equal(
+    (await db.query("SELECT * FROM private_entries")).rows.length,
+    0,
+  );
+  await db.exec(`SET app.account_id='${id}'`);
+  const many = Array.from({ length: 30 }, (_, n) => ({
+    ...item,
+    id: n.toString(16).padStart(64, "0"),
+    markup: "x".repeat(150000),
+  }));
+  await saveEntries(db, id, privateId, many, true);
+  await db.exec("RESET ROLE; SET ROLE pro_app");
+  await db.query(
+    "INSERT INTO public_feed_memberships(account_id,feed_id) VALUES ($1,$2)",
+    [id, publicId],
+  );
+  let pages = 0;
+  const library = await readLibrary(async (cursor) => {
+    pages++;
+    const page = await libraryPage(db, id, cursor === "start" ? null : cursor);
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) < 4000000);
+    return page;
+  });
+  assert.equal(pages, 2);
+  assert.equal(library.feeds.length, 2);
+  process.env.VERCEL_ENV = "preview";
+  const preview = await libraryPage(db, id, null);
+  assert.equal(preview.feeds.find(f => f.kind === "private").feed_id, previewId);
+  assert.ok(!preview.entries.some(e => e.feed_id === privateId));
+  delete process.env.VERCEL_ENV;
+  assert.equal(
+    library.feeds.find((f) => f.kind === "private").items.length,
+    31,
+  );
+  assert.equal(library.feeds.find((f) => f.kind === "public").items.length, 1);
+  await db.query("INSERT INTO public_entry_state(account_id,feed_id,item_id,is_starred) VALUES($1,$2,$3,true)",[id,publicId,item.id]);
+  await db.exec(`RESET ROLE; SET ROLE pro_worker; SET app.account_id='${other}'`);
+  await saveEntries(db,null,publicId,[{...item,id:"b".repeat(64)}],false);
+  await db.exec("UPDATE public_entries SET first_seen_at=now()-interval '90 days'");
+  await db.query("SELECT prune_public_feed_entries($1)",[publicId]);
+  assert.deepEqual((await db.query("SELECT item_id FROM public_entries")).rows,[{item_id:item.id}]);
+  await db.exec("RESET ROLE; UPDATE rss_migrations SET checksum='changed'");
+  await assert.rejects(migrate(db), /changed/);
+});

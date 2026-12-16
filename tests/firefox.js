@@ -12,7 +12,11 @@ const server = http.createServer((req, res) => {
     );
   }
   res.end(
-    '<rss><channel><title>Fixture</title><item><title>Firefox test article</title><link>/story</link><description><![CDATA[<p><strong>Brief</strong></p><img src="/photo">]]></description></item></channel></rss>',
+    '<rss><channel><title>Fixture</title><item><title>Firefox test article</title><link>/story</link><description><![CDATA[<p><strong>Brief</strong></p><img src="/photo">]]></description></item>' +
+      '<item><title>Podcast</title><link>/episode</link><description>Episode notes</description>' +
+      '<enclosure type="audio/mpeg" url="/download/1?token=test&amp;part=1"/>' +
+      '<enclosure type="video/mp4" url="/download/2"/></item>' +
+      '<item><title>Member post</title><link>https://www.patreon.com/posts/test-123</link><description>Member text</description></item></channel></rss>',
   );
 });
 const d = "test-output/firefox";
@@ -112,20 +116,32 @@ try {
  document.querySelector("#refresh").click()
  const row=await wait(".row")
  if(!row.textContent.includes("Firefox test article"))throw Error("Wrong article")
+ function choose(selector,value){
+   const select=document.querySelector(selector)
+   select.value=value
+   select.dispatchEvent(new Event("change",{bubbles:true}))
+ }
+ choose("#defaultphotos","ask")
+ choose("#defaultreading","ask")
  row.click()
  await wait(".storyText strong")
  await wait(".showImages")
  if(document.querySelector(".storyText img"))throw Error("Image should be blocked")
- document.querySelector("#defaultreading").value="auto"
-
- document.querySelector(".row").click()
- document.querySelector(".row").click()
+ choose("#defaultreading","auto")
  await wait(".storyStatus:not(:empty)")
  await wait(".storyText p")
  for(let i=0;i<60&&!document.querySelector(".storyText").textContent.includes("complete Firefox");i++)await new Promise(r=>setTimeout(r,50))
  if(!document.querySelector(".storyText").textContent.includes("complete Firefox"))throw Error(document.querySelector(".storyStatus").textContent)
  document.querySelector(".star").click()
  await wait(".star[aria-pressed=true]")
+ document.querySelectorAll(".row")[1].click()
+ const audio=await wait(".storyMedia audio[controls] source")
+ const video=await wait(".storyMedia video[controls] source")
+ if(!audio.src.endsWith("/download/1?token=test&part=1")||!video.src.endsWith("/download/2"))throw Error("Wrong media URL")
+ if(!document.querySelector(".storyText").textContent.includes("Episode notes"))throw Error("Missing episode notes")
+ document.querySelectorAll(".row")[2].click()
+ for(let i=0;i<60&&!document.querySelector(".storyText")?.textContent.includes("Member text");i++)await new Promise(r=>setTimeout(r,50))
+ if(!document.querySelector(".storyText").textContent.includes("Member text")||document.querySelector(".extract")||!document.querySelector(".storyStatus").textContent.includes("Showing the feed entry"))throw Error("Patreon feed fallback failed")
  document.title="PASS"
  }catch(e){document.title="FAIL "+e.message}
  })()
@@ -147,7 +163,7 @@ try {
   }
   assert.equal(title, "PASS");
   console.log(
-    "Firefox add, refresh, rich text, image blocking, extraction and star passed",
+    "Firefox feed, extraction, star, media players and Patreon fallback passed",
   );
 } finally {
   server.close();

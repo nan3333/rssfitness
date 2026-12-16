@@ -1,7 +1,10 @@
+/* Shared with the Pro landing page, which also loads the reader styles. */
+@scope (.landing) {
+:scope,
 * {
   box-sizing: border-box;
 }
-body {
+:scope {
   margin: 0;
   background: light-dark(#fffaf6, #191615);
   color: light-dark(#241d1b, #f9ede7);
@@ -108,6 +111,7 @@ p {
   margin: auto;
 }
 .actions {
+  flex-wrap: nowrap;
   justify-content: center;
   gap: 26px;
   margin-top: 28px;
@@ -241,10 +245,31 @@ time {
   font-size: 12px;
   font-weight: 400;
 }
-article p {
+.sampleBody {
   grid-column: 2;
-  padding-right: 22px;
+  max-width: 68ch;
+  padding: 4px 22px 18px 0;
+  font-size: 15px;
+  line-height: 1.7;
+}
+.sampleBody > :first-child {
   margin-top: 0;
+}
+.sampleBody > :last-child {
+  margin-bottom: 0;
+}
+.sampleBody blockquote {
+  margin: 16px 0;
+  border-left: 3px solid var(--accent);
+  padding-left: 16px;
+  font: italic 19px/1.5 Georgia, serif;
+}
+.sampleBody :is(ul, ol) {
+  margin-top: 6px;
+  padding-left: 22px;
+}
+.sampleBody li::marker {
+  color: var(--accent);
 }
 .tip {
   text-align: center;
@@ -283,6 +308,7 @@ code {
   overflow-wrap: anywhere;
 }
 
+.proIntro p,
 .privacy p {
   max-width: 760px;
 }
@@ -471,11 +497,14 @@ footer {
     padding-left: 6px;
   }
 }
+@media (max-width: 480px) {
+  nav a[data-code] {
+    display: none;
+  }
+}
 @media (max-width: 360px) {
   .stores {
     grid-template-columns: 1fr;
   }
-  nav a[data-code] {
-    display: none;
-  }
+}
 }

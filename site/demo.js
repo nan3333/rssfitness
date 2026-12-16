@@ -4,42 +4,56 @@ const stories = [
     "Type Journal",
     "The quiet craft of railway signage",
     "9:42 AM",
-    "At a busy station, a letter has a fraction of a second to do its job. We follow a sign painter from the platform to the workshop.",
+    `<p>At a busy station, a letter has a fraction of a second to do its job. Mara sets two versions of <strong>Platform 8</strong> against the wall, then walks me to the far end of the concourse.</p>
+    <blockquote>“Now try reading it while you’re looking for your ticket.”</blockquote>
+    <p>Halfway back, I see the difference. On the first sign the loops of the eight have filled in. On the second, a sliver of white still separates them. Back in the workshop, Mara widens each loop by the width of a pencil line.</p>`,
   ],
   [
     "Science",
     "Field Notes",
     "A pocket atlas of the night sky",
     "9:17 AM",
-    "Start with one bright star. Return to the same spot after dinner each night and mark its position against the roofline.",
+    `<p>My first star chart fits on the back of a grocery receipt. Along the bottom I drew the chimney, the television aerial and the crooked edge of the shed.</p>
+    <strong>Make your own chart</strong>
+    <ol><li>Find a spot with a clear view of the rooftops.</li><li>Sketch the skyline and mark one bright star. Write down the time.</li><li>Come back an hour later. Add a second dot in a different color.</li></ol>
+    <p>Keep the paper by the door. Tomorrow night, see how much of the sky you can recognize before you look down.</p>`,
   ],
   [
     "Culture",
     "The Long Read",
     "Inside the last independent map shop",
     "8:56 AM",
-    "Every drawer tells a story. In the bottom one, a paper street plan still shows the river before the bridges went up.",
+    `<p>“Which year?” the shopkeeper asks when I tell her I’m looking for a map of home. I hadn’t thought to bring a date.</p>
+    <p>We settle on <strong>the summer I learned to ride a bike</strong>. She slides a street plan out of the bottom drawer. There’s the ferry landing, the old flour mill and a blank patch where the supermarket stands today.</p>
+    <blockquote>For the first time in thirty years I can follow the whole ride home.</blockquote>`,
   ],
   [
     "Design",
     "Form & Function",
     "What makes a good reading chair?",
     "8:30 AM",
-    "A low seat, a steady arm and just enough room for a book. We spent a week in the library comparing notes.",
+    `<p>We spent a week moving the same heavy atlas from chair to chair in the library. The most popular seat was a plain wooden armchair by the returns desk.</p>
+    <strong>What the readers liked</strong>
+    <ul><li>Wide arms that supported both elbows.</li><li>A shallow seat that let their feet rest on the floor.</li><li>Just enough space to turn a page without lifting the book.</li></ul>
+    <p>On Friday we moved the chair away from the window. By lunch someone had moved it back.</p>`,
   ],
   [
     "Science",
     "Observatory",
     "Listening to the ocean floor",
     "7:54 AM",
-    "Deep below the surface, long recordings reveal distant storms, passing ships and the soft clicks of marine life.",
+    `<p>At first the whole recording sounds like a refrigerator running in the next room. Then the ship passes and we can hear what was underneath.</p>
+    <p><strong>02:14</strong> · A short run of clicks, followed by a long pause.<br><strong>02:19</strong> · A low rumble builds in the left channel.<br><strong>02:23</strong> · The clicks return, almost twice as fast.</p>
+    <p>In the logbook beside the headphones, someone has penciled a question in the margin. <em>Are we hearing one animal or two?</em></p>`,
   ],
   [
     "Culture",
     "Open Shelf",
     "A short history of the public library",
     "Yesterday",
-    "The first lending desks were built for keeping ledgers. Over time, the furniture changed to make more room for readers.",
+    `<p>In the oldest photograph of our branch, the lending desk stretches from wall to wall. A reader stands at a little window with a slip of paper. All the books are behind the counter.</p>
+    <p><strong>Twenty years later</strong>, the same desk is half as long. A child in a striped sweater is sitting on the floor between the shelves, five books open around her.</p>
+    <p>The caption reads simply, <em>New shelving, west wall.</em></p>`,
   ],
 ];
 let view = "All items",
@@ -101,7 +115,7 @@ function render() {
       "</span><time>" +
       time +
       "</time></button>" +
-      (i === open ? "<p>" + body + "</p>" : "");
+      (i === open ? '<div class="sampleBody">' + body + "</div>" : "");
     a.firstChild.onclick = () => {
       stars.has(i) ? stars.delete(i) : stars.add(i);
       render();

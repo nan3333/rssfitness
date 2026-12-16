@@ -1,0 +1,82 @@
+import { privateFeedFilter } from "./private-secrets.js";
+// Keep responses under the platform limit, even for libraries with rich markup.
+// The cursor is a sort position only. Every page checks current memberships.
+const maxBytes = 4_000_000;
+export async function libraryPage(client, accountId, cursor) {
+  const first = !cursor;
+  const [feedId, itemId] = cursor
+    ? cursor.split(".")
+    : ["00000000-0000-0000-0000-000000000000", ""];
+  const page = { accountId, entries: [] };
+  if (first) {
+    page.feeds = (
+      await client.query(
+        `
+      SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,f.normalized_url AS source_url
+        FROM public_feed_memberships m JOIN public_feeds f ON f.id=m.feed_id
+        WHERE m.account_id=$1 AND m.removed_at IS NULL
+      UNION ALL
+      SELECT 'private',id,display_title,folder_id,display_title,NULL
+        FROM private_feeds WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}`,
+        [accountId],
+      )
+    ).rows;
+    page.folders = (
+      await client.query(
+        "SELECT id,name,sort_order FROM folders WHERE account_id=$1 ORDER BY sort_order,name",
+        [accountId],
+      )
+    ).rows;
+    page.sidebarOrder =
+      (
+        await client.query(
+          "SELECT settings->'sidebarOrder' AS positions FROM account_settings WHERE account_id=$1",
+          [accountId],
+        )
+      ).rows[0]?.positions || [];
+  }
+  const rows = (
+    await client.query(
+      `
+    WITH page AS (
+      SELECT m.feed_id,e.item_id,'public' AS kind
+      FROM public_feed_memberships m
+      CROSS JOIN LATERAL (
+        SELECT item_id FROM public_entries WHERE feed_id=m.feed_id ORDER BY first_seen_at DESC,item_id LIMIT 100
+      ) e WHERE m.account_id=$1 AND m.removed_at IS NULL AND (m.feed_id,e.item_id)>($2::uuid,$3::text)
+      UNION ALL
+      SELECT p.id,e.item_id,'private'
+      FROM private_feeds p
+      CROSS JOIN LATERAL (
+        SELECT item_id FROM private_entries WHERE account_id=$1 AND feed_id=p.id ORDER BY first_seen_at DESC,item_id LIMIT 100
+      ) e WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()} AND (p.id,e.item_id)>($2::uuid,$3::text)
+      ORDER BY feed_id,item_id LIMIT 501
+    )
+    ${["public", "private"]
+      .map(
+        (kind) => `
+      SELECT p.feed_id,p.item_id AS id,e.link,e.title,e.published_at AS "publishedAt",e.body,e.markup,e.images,
+        COALESCE(s.is_read,false) AS read, COALESCE(s.is_starred,false) AS starred
+      FROM page p JOIN ${kind}_entries e ON e.feed_id=p.feed_id AND e.item_id=p.item_id
+        ${kind === "private" ? "AND e.account_id=$1" : ""}
+      LEFT JOIN ${kind}_entry_state s ON s.account_id=$1 AND s.feed_id=p.feed_id AND s.item_id=p.item_id
+      WHERE p.kind='${kind}'`,
+      )
+      .join(" UNION ALL ")}
+      ORDER BY feed_id,id`,
+      [accountId, feedId, itemId],
+    )
+  ).rows;
+  let size = Buffer.byteLength(JSON.stringify(page)) + 200;
+  for (const row of rows) {
+    size += Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (size > maxBytes || page.entries.length === 500) {
+      const last = page.entries.at(-1);
+      if (!last) throw Error("ENTRY_TOO_LARGE");
+      page.next = last.feed_id + "." + last.id;
+      break;
+    }
+    page.entries.push(row);
+  }
+  return page;
+}

@@ -8,7 +8,7 @@
     <script src="theme.js"></script>
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body class="landing">
     <header>
       <a class="wordmark" href="index.html"
         ><img src="icon.png" alt="" />RSS fitness</a
@@ -16,11 +16,11 @@
     </header>
     <main class="policy">
       <h1>Privacy</h1>
-      <p>December 13, 2026 · Free desktop extension and static website</p>
+      <p>December 15, 2026 · Desktop extension and static website</p>
       <p>
         RSS fitness works without an account. The extension has no analytics,
-        ads, cloud sync or developer-operated feed service. It does not sell
-        your information.
+        ads or automatic cloud uploads of your free library. It does not
+        sell your information.
       </p>
       <h2>What stays in your browser</h2>
       <p>
@@ -33,18 +33,35 @@
       <p>
         When you add a site, import subscriptions or refresh, the extension
         contacts those sites directly. While the browser runs, it checks feeds
-        about hourly. Full-text mode contacts the publisher when you request an
-        article or automatically open a short entry with automatic reading
-        enabled. Feed and article text requests omit cookies and referrers. URLs
+        about hourly. By default, opening a short entry can contact the
+        publisher to load the full article. Under Settings → Reading, choose
+        On demand to request articles manually or Feed only to disable these
+        requests. Feed and article text requests omit cookies and referrers. URLs
         may include private access tokens supplied by the publisher.
       </p>
       <p>
         Publishers, redirect destinations and image hosts can receive your IP
         address, request timing and browser information. Images load
-        automatically in Standard mode and on demand in Privacy mode by default.
+        automatically by default in both access modes. Choose Load on demand
+        or Never load under Settings → Reading to change this.
         Image requests omit the referrer but may include cookies depending on
-        browser settings. You can disable images in Settings. Opening an
+        browser settings. You can disable images in Settings. Audio and video
+        stream directly from the publisher’s media host. The player requests
+        no preloading. The host can receive your IP address and browser
+        information, and your browser may send cookies. Opening an
         original link uses your normal browser session.
+      </p>
+      <h2>Optional Pro import</h2>
+      <p>
+        Connecting to Pro downloads your account library. To import local
+        feeds, choose them in the extension and confirm. It sends their
+        addresses, titles, folder names, article identifiers, read status and
+        stars to Pro. Pro collects articles from those feeds and syncs further
+        changes. Public feeds are shared across accounts. Private feed
+        addresses and bearer tokens are encrypted for your account. The
+        collector decrypts them when refreshing your feeds. Never provide a
+        publisher password. Downloaded full text stays
+        on your device. Signing out leaves your original local library in place.
       </p>
       <h2>Permissions and controls</h2>
       <p>

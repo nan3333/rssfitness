@@ -8,6 +8,8 @@ A local RSS and Atom reader for desktop browsers. No account, telemetry, hosted 
 
 From a fresh Git checkout run `npm ci` and `npm run build` with Node 22 or newer. This generates the browser packages, site icon and download archives locally.
 
+For a protected Vercel preview, set `PRO_ORIGIN` to its HTTPS origin without a path or trailing slash and run `npm run build:staging`. Load the unpacked browser directory under `release/staging/v<version>/`. Sign in to Vercel on that origin in the same browser profile before connecting Pro. This build includes browser credentials on requests to the preview to satisfy deployment protection. Keep it separate from published packages. Run `node tests/pro-import.js --staging` with the same variable to test the connection flow against simulated responses.
+
 - **Chrome** — Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select the **chrome** folder containing manifest.json. Click RSS fitness in the extensions menu. Leave the folder in place. In Edge, use **edge** at `edge://extensions`.
 - **Firefox 142+** — Open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select **firefox/manifest.json**. Temporary installations end at browser restart. Export a backup before restarting.
 - **Safari** — The **safari** directory is untested input for [Apple's Safari web extension packager](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari). On macOS with Xcode, run `xcrun safari-web-extension-packager ./safari` and review compatibility warnings before building and testing the generated app. No signed app or Xcode project is included.
@@ -25,13 +27,19 @@ Click a row to expand the text supplied by the publisher. J/K select the next/pr
 
 Settings imports and exports OPML subscriptions. Nested folders flatten to the first level. Existing subscriptions are retained. A versioned JSON backup includes the library and article state. Restore replaces the library in one transaction, then refreshes it. Only restore trusted files. Backups can expose private feed addresses and reading history. Browser profile deletion, storage eviction or uninstall can cause data loss.
 
+To upgrade, open the extension in the browser profile that holds your library. Click the account icon, sign in to Pro, and return to the extension. Choose individual feeds or **Select all**, review which are public or private, and confirm the import. **Not now** keeps everything local. Reopen **Import local library** from the account menu or Settings at any time.
+
+Pro imports subscriptions, folder names and reading state for up to 500 matching items per feed, prioritizing stars. Pro collects articles from the feeds, so older articles that publishers no longer list may be missing. Downloaded full text and the original library stay on the device. Signing out shows the local library again.
+
 ## Full articles and images
 
 Refresh once after upgrading. Previously saved entries can gain formatting when they still appear in a publisher's feed. Older plain-text entries retain their text.
 
-Under Settings → Reading, choose **On demand** (the default), **Feed only**, or **Automatic for short entries**. Edit feed overrides those defaults for one subscription. Automatic extraction runs on expansion for linked entries with fewer than 1,200 characters of feed text. When a new site needs permission, use Load full article. The extension fetches the public page and applies bundled Mozilla Readability locally. Script-driven pages, blocked requests and paywalls can limit results. Use Show feed entry to switch back. Open original remains available.
+Under Settings → Reading, choose **Automatic for short entries** (the default), **On demand**, or **Feed only**. Edit feed overrides those defaults for one subscription. Automatic extraction runs when you open a linked entry with fewer than 1,200 characters of feed text. It skips entries with media players and private Patreon posts synced from Pro. When a new site needs permission, use Load full article. The extension fetches the public page and applies bundled Mozilla Readability locally. Script-driven pages, blocked requests and paywalls can limit results. Use Show feed entry to switch back. Open original remains available.
 
-Extracted text and formatting are saved with the entry in IndexedDB and included in full backups. A changed article URL invalidates the saved copy. Images remain remote. In Follow access mode, Standard loads images lazily and Privacy waits for Load images. Override this with Always load, Load on demand or Never load. Image requests omit the referrer but can reveal your IP and may include cookies based on browser settings. The reader filters obvious tiny pixels, but any remote image can be used to track views.
+Audio and video attachments appear below the article text. The reader uses native browser controls for RSS and Atom enclosures, Media RSS files and direct media in the feed. Playback streams from the publisher, so it requires a working media URL and a format your browser supports. For posts that only include an embedded website player, use Open original.
+
+Extracted text and formatting are saved with the entry in IndexedDB and included in full backups. A changed article URL invalidates the saved copy. Images remain remote and load automatically by default. Choose Load on demand or Never load to limit image requests. With Follow access mode, Standard loads images lazily and Privacy waits for Load images. Image requests omit the referrer but can reveal your IP and may include cookies based on browser settings. The reader filters obvious tiny pixels, but any remote image can be used to track views.
 
 ## Privacy and limits
 
@@ -70,7 +78,7 @@ npx playwright install chromium firefox
 npm test
 ```
 
-Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v0.1.2** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
+Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v<version>** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
 
 Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check. Back up your library before changing extension identity, especially when moving from the earlier Firefox development ID.
 

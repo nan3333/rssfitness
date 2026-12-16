@@ -1,0 +1,597 @@
+import { sections, move } from "./sidebar.js";
+import { hasLoginCredentials, needsPrivacy } from "../packages/reader-core/privacy.js";
+import { useState, useRef, useLayoutEffect } from "react";
+import { ThemeSelect } from "./reader-theme.jsx";
+import { outlines, restore, opml, url } from "./core.js";
+import { exportable } from "./reader-model.js";
+
+const preferences = {
+  reading: [
+    "Article text",
+    {
+      auto: "Automatic for short entries",
+      ask: "On demand",
+      feed: "Feed only",
+    },
+  ],
+  photos: [
+    "Images",
+    {
+      always: "Always load",
+      mode: "Follow access mode",
+      ask: "Load on demand",
+      never: "Never load",
+    },
+  ],
+};
+
+function Preferences({ values, update }) {
+  return Object.entries(preferences).map(([name, [label, choices]]) => (
+    <label key={name}>
+      {label}
+      <select
+        id={(update ? "default" : "override") + name}
+        name={name}
+        {...(update
+          ? {
+              value: values[name],
+              onChange: (e) => update(name, e.target.value),
+            }
+          : { defaultValue: values[name] || "" })}
+      >
+        {!update && <option value="">Use global setting</option>}
+        {Object.entries(choices).map(([value, text]) => (
+          <option key={value} value={value}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  ));
+}
+
+function PrivateFields({ forced, cloud }) {
+  const [kind, setKind] = useState("public");
+  const [auth, setAuth] = useState("none");
+  return (
+    <>
+      <label>
+        Feed type
+        <select
+          name="kind"
+          value={forced ? "private" : kind}
+          onChange={(e) => setKind(e.target.value)}
+        >
+          <option disabled={forced} value="public">
+            Public feed
+          </option>
+          <option value="private">Private feed</option>
+        </select>
+      </label>
+      {forced && (
+        <p role="status">
+          This looks like a personal feed link. Its token is already in the URL.
+          Use the feed link supplied by your publisher.
+        </p>
+      )}
+      {!cloud ? (
+        <p>
+          Stored on this device. If you sync with Pro, choose Private for
+          subscriber links. Private feeds are excluded from OPML.
+        </p>
+      ) : !forced && kind === "public" ? (
+        <p>
+          Public feed URLs and content go into a shared catalog. Choose Private
+          for personal links and subscriber feeds.
+        </p>
+      ) : (
+        <>
+          <p>
+            Pro encrypts private links and bearer tokens. Never enter a publisher password.
+            Only add feeds you have permission to access.
+          </p>
+          <label>
+            Authentication
+            <select
+              name="auth"
+              value={auth}
+              onChange={(e) => setAuth(e.target.value)}
+            >
+              <option value="none">Feed URL only</option>
+              <option value="bearer">Bearer token</option>
+            </select>
+          </label>
+          {auth === "bearer" && (
+            <label>
+              Token
+              <input name="token" type="password" required />
+            </label>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export function FeedDialog({ draft, host, groups, close, saved }) {
+  const { feed, folder } = draft;
+  const replacement = useRef(null);
+  const [forced, setForced] = useState(false);
+  const personal = needsPrivacy(feed?.sourceUrl || feed?.url);
+  const ref = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [group, setGroup] = useState(folder);
+  const id = feed ? "move" : "folder";
+  let newFolder = "+";
+  while (groups.includes(newFolder)) newFolder += "+";
+  const creating = group === newFolder;
+  useLayoutEffect(() => {
+    ref.current.showModal();
+  }, []);
+  async function submit(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    data.folder = creating ? data.folderName.trim() : group;
+    delete data.folderName;
+    data.title = data.title?.trim() || feed?.title || "";
+    setBusy(true);
+    setMessage(feed ? "Saving…" : "Checking feed…");
+    try {
+      if (feed) {
+        await host.edit(feed, data);
+        saved(feed.url);
+      } else {
+        const input = data.url.trim();
+        data.url = url(input.includes("://") ? input : "https://" + input);
+        if (data.url && hasLoginCredentials(new URL(data.url))) throw Error("Use a private feed link without a username or password.");
+        if (needsPrivacy(data.url)) data.kind = "private";
+        if (!data.url) throw Error("Enter a valid website address.");
+        const key = await host.subscribe(data, (next) => {
+          form.elements.url.value = next;
+        });
+        if (key) saved(key);
+        else setMessage("");
+      }
+    } catch (e) {
+      setMessage(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    if (
+      !confirm(
+        feed.pro
+          ? "Remove this subscription and its starred articles from your Pro account?"
+          : "Remove this subscription including saved and starred articles?",
+      )
+    )
+      return;
+    setBusy(true);
+    try {
+      await host.remove(feed);
+      saved("all");
+    } catch (e) {
+      setMessage(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={ref}
+      id={feed ? "editor" : "subscription"}
+      aria-labelledby="feedTitle"
+      onCancel={close}
+    >
+      <form onSubmit={submit}>
+        <h2 id="feedTitle">{feed ? "Edit feed" : "Subscribe"}</h2>
+
+        {!feed && (
+          <label>
+            {host.cloud ? "Feed URL" : "Feed or website URL"}
+            <input
+              id="url"
+              autoComplete="off"
+              onChange={(e) => setForced(needsPrivacy(e.target.value.trim()))}
+              name="url"
+              required
+              placeholder="https://example.org/feed.xml"
+            />
+          </label>
+        )}
+        {!feed && <PrivateFields forced={forced} cloud={host.cloud} />}
+        {feed?.pro?.kind === "public" && (
+          <>
+            <p>
+              {personal
+                ? "This personal link is in the shared public catalog. Move it to private storage and replace the token with your publisher."
+                : "Public Pro feed"}
+            </p>
+            {personal && (
+              <label>
+                Replacement private URL (optional)
+                <input
+                  ref={replacement}
+                  type="password"
+                  autoComplete="off"
+                  placeholder="Leave blank to keep the current link"
+                />
+              </label>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  !confirm(
+                    "Move this subscription, its articles and reading state to private storage with an encrypted feed address? The old URL may remain in the public catalog. Replace any personal token with your publisher.",
+                  )
+                )
+                  return;
+                setBusy(true);
+                try {
+                  saved(
+                    await host.makePrivate(
+                      feed,
+                      replacement.current?.value.trim(),
+                    ),
+                  );
+                } catch (e) {
+                  setMessage(e.message);
+                  setBusy(false);
+                }
+              }}
+            >
+              Move to private
+            </button>
+          </>
+        )}
+        {(feed || host.cloud) && (
+          <label>
+            Name
+            <input
+              id="title"
+              name="title"
+              defaultValue={feed?.title}
+              required={!!feed}
+            />
+          </label>
+        )}
+        <label>
+          Folder
+          <select
+            id={id}
+            value={group}
+            onChange={(e) => setGroup(e.target.value)}
+          >
+            <option value="">No folder</option>
+            {groups.filter(Boolean).map((g) => (
+              <option key={g}>{g}</option>
+            ))}
+            <option value={newFolder}>＋ New folder…</option>
+          </select>
+        </label>
+        <label hidden={!creating}>
+          New folder name
+          <input
+            name="folderName"
+            id={id + "Name"}
+            maxLength={100}
+            pattern={".*\\S.*"}
+            required
+            disabled={!creating}
+          />
+        </label>
+        {feed && <Preferences values={feed} />}
+        {feed ? (
+          <p id="details">
+            {personal
+              ? "Personal feed URL hidden"
+              : feed.pro
+                ? feed.sourceUrl || "Private Pro feed"
+                : feed.url +
+                  " · Last successful check " +
+                  (feed.checked
+                    ? new Date(feed.checked).toLocaleString()
+                    : "never")}
+          </p>
+        ) : (
+          <p id="accessHint">{host.accessHint?.()}</p>
+        )}
+        <p role="alert">{message}</p>
+        <footer>
+          {feed && (
+            <>
+              <button
+                type="button"
+                id="delete"
+                disabled={busy}
+                onClick={remove}
+              >
+                Unsubscribe
+              </button>
+              <span className="space" />
+            </>
+          )}
+          <button type="button" className="close" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={busy}>
+            {feed ? "Save" : "Subscribe"}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}
+
+function download(name, text) {
+  const link = document.createElement("a");
+  link.download = name;
+  link.href = URL.createObjectURL(new Blob([text]));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+function Organize({ feeds, organize }) {
+  const [selected, select] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, message] = useState("");
+  const blocks = sections(feeds);
+  const options = blocks.flatMap((b) =>
+    b.name
+      ? [
+          { id: b.id, title: "Folder · " + b.name, folder: b.name },
+          ...b.feeds.map((f) => ({
+            id: f.url,
+            title: b.name + " / " + f.title,
+          })),
+        ]
+      : [{ id: b.id, title: b.feeds[0].title }],
+  );
+  const index = Math.max(
+    0,
+    options.findIndex((o) => o.id === selected),
+  );
+  const item = options[index];
+  if (!item) return null;
+  const peers = blocks.some((b) => b.id === item.id)
+    ? blocks.map((b) => b.id)
+    : blocks
+        .find((b) => b.feeds.some((f) => f.url === item.id))
+        .feeds.map((f) => f.url);
+  const at = peers.indexOf(item.id);
+  async function apply(next, renamed) {
+    setBusy(true);
+    const ok = await organize(next, renamed);
+    setBusy(false);
+    if (ok) select(renamed?.to || item.id);
+    message(ok ? "Saved." : "Could not save changes. Refresh and try again.");
+  }
+  return (
+    <details className="organize">
+      <summary>Organize subscriptions</summary>
+      <p>
+        Drag feeds and folders in the sidebar, or move them here. Drop a feed on
+        a folder name to move it inside. Synced subscriptions keep their order
+        across Pro devices.
+      </p>
+      <label>
+        Folder or feed
+        <select
+          disabled={busy}
+          value={index}
+          onChange={(e) => {
+            select(options[e.target.value].id);
+            message("");
+          }}
+        >
+          {options.map((o, i) => (
+            <option key={o.id} value={i}>
+              {o.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="organizeActions">
+        <button
+          disabled={busy || at === 0}
+          onClick={() => apply(move(feeds, item.id, peers[at - 1], "before"))}
+        >
+          Move up
+        </button>
+        <button
+          disabled={busy || at === peers.length - 1}
+          onClick={() => apply(move(feeds, item.id, peers[at + 1], "after"))}
+        >
+          Move down
+        </button>
+      </div>
+      {item.folder && (
+        <form
+          key={item.folder}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = e.currentTarget.elements.rename.value.trim();
+            if (!name || name === item.folder) return;
+            if (feeds.some((f) => f.folder === name))
+              return message("That folder already exists.");
+            apply(
+              feeds.map((f) =>
+                f.folder === item.folder ? { ...f, folder: name } : f,
+              ),
+              { from: item.id, to: "g:" + name },
+            );
+          }}
+        >
+          <label>
+            Folder name
+            <input
+              name="rename"
+              defaultValue={item.folder}
+              maxLength={100}
+              required
+            />
+          </label>
+          <button disabled={busy}>Rename folder</button>
+        </form>
+      )}
+      <p role="status">{status}</p>
+    </details>
+  );
+}
+
+export function Settings({
+  host,
+  feeds,
+  prefs,
+  update,
+  imported,
+  extras,
+  organize,
+}) {
+  const [review, setReview] = useState(null);
+  const [message, setMessage] = useState("");
+  const file = useRef(null);
+  const backup = useRef(false);
+  function pick(replace) {
+    setReview(null);
+    setMessage("");
+    backup.current = replace;
+    file.current.value = "";
+    file.current.accept = replace ? ".json" : ".opml,.xml";
+    file.current.click();
+  }
+  async function preview(e) {
+    const selected = e.target.files[0];
+    if (!selected) return;
+    try {
+      if (host.cloud && selected.size > 1000000)
+        throw Error("Import an OPML file under 1 MB.");
+      const text = await selected.text();
+      const data = backup.current ? restore(text) : outlines(text);
+      if (host.cloud && data.length > 100)
+        throw Error("Import up to 100 feeds at a time.");
+      setReview(data);
+      setMessage(
+        (backup.current
+          ? "Replace your entire local library with "
+          : "Import ") +
+          data.length +
+          (host.cloud
+            ? " subscriptions as PUBLIC feeds? Only include public URLs. Add private feeds individually."
+            : " subscriptions?" + host.importHint(data)),
+      );
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+  async function approve() {
+    try {
+      await host.importFeeds(review, backup.current);
+      file.current.closest("dialog").close();
+      imported();
+    } catch (e) {
+      setMessage(e.message);
+    }
+  }
+  return (
+    <dialog
+      id="options"
+      aria-labelledby="settingsTitle"
+      onClose={() => {
+        setReview(null);
+        setMessage("");
+      }}
+    >
+      <h2 id="settingsTitle">Settings</h2>
+      <ThemeSelect />
+      {extras?.access}
+      <h3>Reading</h3>
+      <div id="readingOptions">
+        <Preferences values={prefs} update={update} />
+      </div>
+      <p>
+        Automatic mode loads linked articles under 1,200 characters when opened,
+        except private Pro feeds and media posts. Full articles stay on this
+        device. Images load automatically by default. Image hosts can see your
+        IP address.
+      </p>
+      {extras?.storage}
+      <h3>Subscriptions</h3>
+      <Organize feeds={feeds} organize={organize} />
+      <p>
+        OPML transfers subscriptions and folders. Private and detected personal
+        addresses are excluded.
+      </p>
+      <button id="import" onClick={() => pick(false)}>
+        Import OPML
+      </button>{" "}
+      <button
+        id="export"
+        onClick={() => download("rssfitness.opml", opml(exportable(feeds)))}
+      >
+        Export OPML
+      </button>
+      <input type="file" hidden id="file" ref={file} onChange={preview} />
+      <div id="review" hidden={!message}>
+        <p role="status">{message}</p>
+        <button id="approve" hidden={!review} onClick={approve}>
+          Continue
+        </button>
+      </div>
+      <h3>{host.cloud ? "Pro library backup" : "Local backup"}</h3>
+      <p>
+        {host.cloud
+          ? "Save a copy of your synced entries without private feed addresses or credentials."
+          : "Save local articles and subscriptions before uninstalling. Restore replaces the local library. Keep backups private."}
+      </p>
+      <button
+        id="backup"
+        onClick={async () => {
+          try {
+            download(
+              host.cloud ? "rssfitness-pro.json" : "rssfitness.json",
+              JSON.stringify(await host.backup()),
+            );
+          } catch (e) {
+            setMessage(e.message);
+          }
+        }}
+      >
+        Save backup
+      </button>{" "}
+      {!host.cloud && (
+        <button id="restore" onClick={() => pick(true)}>
+          Restore backup
+        </button>
+      )}
+      {extras?.account}
+      <h3>Keyboard shortcuts</h3>
+      <button
+        id="shortcuts"
+        role="switch"
+        aria-checked={prefs.shortcuts !== "off"}
+        onClick={() =>
+          update("shortcuts", prefs.shortcuts === "off" ? "on" : "off")
+        }
+      >
+        Single-key shortcuts
+      </button>
+      <p>
+        J / K · Next / previous &nbsp; Enter · Expand or close
+        <br />M · Toggle read &nbsp; S · Star &nbsp; V · Open original
+      </p>
+      <footer>
+        <button
+          className="close"
+          onClick={(e) => e.target.closest("dialog").close()}
+        >
+          Done
+        </button>
+      </footer>
+    </dialog>
+  );
+}

@@ -1,0 +1,32 @@
+name: Apply Pro database migrations
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        description: Protected database environment
+        options: [staging, production]
+        required: true
+permissions:
+  contents: read
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: database-${{ inputs.target }}
+    concurrency: database-${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci --prefix pro --ignore-scripts --omit=dev
+      - run: node pro/db/migrate.js
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          APP_LOGIN_ROLE: ${{ vars.APP_LOGIN_ROLE }}
+          WORKER_LOGIN_ROLE: ${{ vars.WORKER_LOGIN_ROLE }}

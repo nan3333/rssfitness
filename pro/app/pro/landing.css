@@ -1,0 +1,96 @@
+.proLanding {
+  min-height: 100dvh;
+}
+.proLanding .wordmark {
+  white-space: nowrap;
+}
+@media (max-width: 380px) {
+  .proLanding nav a[href="/#install"] {
+    display: none;
+  }
+}
+
+/* Undo the app's form defaults for the shared landing page controls. */
+.proLanding select {
+  font: revert;
+}
+.proLanding .loginLink {
+  padding: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.proLanding .loginLink:hover {
+  background: none;
+  text-decoration: underline;
+}
+.proLanding .plans {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.plans .featured {
+  border-color: var(--accent);
+}
+.plans .price {
+  font-size: 32px;
+  font-weight: 650;
+  letter-spacing: -0.055em;
+}
+.plans small {
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.plans ul {
+  width: 100%;
+  margin: 16px 0 auto;
+  padding: 16px 0 20px 20px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  font-size: 15px;
+}
+.plans li {
+  margin-bottom: 8px;
+}
+.plans li::marker {
+  color: var(--accent);
+}
+.plans .cta {
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .proLanding .plans {
+    grid-template-columns: 1fr;
+  }
+}
+.proLanding .planChoices {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+}
+.proLanding .planChoices .cta {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid #c83a12;
+}
+.proLanding .planChoices .cta + .cta {
+  color: var(--accent);
+  border-color: currentColor;
+  background: transparent;
+}
+.proLanding .planChoices .cta + .cta:hover {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.plans .planChoices {
+  width: 100%;
+  margin-top: 0;
+  flex-direction: column;
+}
+@media (max-width: 430px) {
+  .hero .planChoices {
+    flex-direction: column;
+    max-width: 250px;
+    margin-inline: auto;
+  }
+}

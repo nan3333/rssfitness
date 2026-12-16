@@ -1,7 +1,172 @@
+html,
+body {
+  margin: 0;
+}
+body:has(.readerApp) {
+  background: light-dark(white, #191615);
+}
+
+.readerHeader {
+  display: flex;
+  flex: 0 0 60px;
+  align-items: center;
+  gap: 9px;
+  height: 60px;
+  padding: 0 19px;
+  border-bottom: 1px solid var(--line);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.7px;
+}
+.readerHeader img {
+  width: 29px;
+}
+.readerHeader button {
+  font-size: 14px;
+}
+.accountControl .accountButton {
+  position: relative;
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+}
+.accountControl {
+  position: relative;
+  flex: 0 0 36px;
+}
+.readerHeader .proSuffix { color: var(--accent); }
+.accountControl .accountButton.proConnected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, Canvas);
+  color: var(--accent);
+}
+.accountControl .accountButton.proConnected svg { stroke-width: 2.2; }
+.accountControl .accountButton img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.accountControl .accountButton img:not([hidden]) + svg { display: none; }
+.accountControl .accountButton.proConnected::after {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid Canvas;
+  border-radius: 50%;
+  background: #27845d;
+  content: "";
+}
+.accountControl .accountButton.proConnecting {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.accountMenu {
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: normal;
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  width: 220px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: Canvas;
+  box-shadow: 0 8px 28px #0003;
+}
+.accountMenu[hidden] { display: none; }
+.accountMenuStatus { margin: 4px 8px 7px; color: light-dark(#65534b, #d4c1b9); font-size: 12px; overflow-wrap: anywhere; }
+.accountMenu [role="menuitem"] {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 11px;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  text-decoration: none;
+  text-align: left;
+}
+.accountMenu [role="menuitem"]:hover { background: color-mix(in srgb, var(--accent) 12%, Canvas); }
+.readerHeader .brand {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-decoration: none;
+}
+.readerHeader .primary {
+  background: #bf350e;
+  border-color: #bf350e;
+  color: white;
+}
+.readerHeader .primary:hover {
+  background: #9b2707;
+}
+
+.extensionConnectStatus {
+  --notice: var(--accent);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--notice) 25%, transparent);
+  background: color-mix(in srgb, var(--notice) 9%, light-dark(white, #191615));
+  color: light-dark(#372a24, #f9ede7);
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+.extensionConnectStatus[hidden] { display: none; }
+.extensionConnectStatus[data-state="connected"] { --notice: light-dark(#227346, #66ce94); }
+.extensionConnectStatus[data-state="error"] { --notice: light-dark(#b42318, #ff978f); }
+.extensionConnectStatus::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--notice);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--notice) 14%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .extensionConnectStatus[data-state="pending"]::before {
+    animation: proPulse 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes proPulse { to { opacity: .4; } }
+.extensionConnectStatus > button:last-child {
+  margin-left: auto;
+  padding: 2px 7px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1.2;
+}
+.extensionConnectStatus > button:last-child:hover { color: var(--notice); }
+
+@scope (.readerApp) {
 * {
   box-sizing: border-box;
 }
-:root {
+:scope {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: light-dark(white, #191615);
   font:
     14px/1.5 "Segoe UI",
     system-ui,
@@ -10,15 +175,11 @@
   --line: light-dark(#e6d9d0, #493833);
   --accent: light-dark(#bf350e, #ff956c);
 }
-body,
+:scope,
 h1,
 h2,
 h3 {
   margin: 0;
-}
-body {
-  background: light-dark(white, #191615);
-  font: inherit;
 }
 button,
 input,
@@ -60,7 +221,6 @@ button:disabled {
 .primary:hover {
   background: #9b2707;
 }
-header,
 .bar,
 footer {
   display: flex;
@@ -69,17 +229,6 @@ footer {
   border-bottom: 1px solid var(--line);
   padding: 0 19px;
   height: 60px;
-}
-header {
-  font-size: 21px;
-  letter-spacing: -0.7px;
-  font-weight: 700;
-}
-header img {
-  width: 29px;
-}
-header button {
-  font-size: 14px;
 }
 #add {
   margin-left: 20px;
@@ -90,7 +239,8 @@ header button {
 main {
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr);
-  height: calc(100dvh - 60px);
+  flex: 1;
+  min-height: 0;
 }
 aside {
   background: light-dark(#fcf7f3, #211b18);
@@ -369,7 +519,7 @@ footer {
   aside {
     display: none;
   }
-  .show aside {
+  :scope.show aside {
     display: flex;
     position: absolute;
     width: 235px;
@@ -381,7 +531,6 @@ footer {
   #menu {
     display: block;
   }
-  header,
   .bar {
     padding: 0 7px;
     gap: 4px;
@@ -389,12 +538,11 @@ footer {
   #add {
     margin: 0;
   }
-  header img,
+  .readerHeader .brand img,
   #count {
     display: none;
   }
-  button,
-  header button {
+  button {
     font-size: 12px;
     padding: 6px;
   }
@@ -431,6 +579,22 @@ footer {
 .storyStatus {
   color: light-dark(#6a5347, #cbb7ad);
   font-size: 13px;
+}
+.storyMedia:not(:empty) {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.storyMedia :is(audio, video) {
+  width: 100%;
+  min-width: 0;
+}
+.storyMedia video {
+  aspect-ratio: 16 / 9;
+  max-height: 65vh;
+  background: #111;
+  border-radius: 8px;
 }
 .storyText {
   font:
@@ -510,9 +674,6 @@ select {
   background: light-dark(white, #1b1412);
 }
 @media (max-width: 420px) {
-  .brand {
-    display: none;
-  }
   #themeToggle {
     width: 30px;
     height: 30px;
@@ -525,6 +686,60 @@ select {
 #usage {
   float: right;
   color: light-dark(#241d1b, #f9ede7);
+}
+.proReviewDialog {
+  width: min(580px, calc(100% - 24px));
+  max-height: 92dvh;
+  overflow: auto;
+}
+.proReviewDialog p { margin: 8px 0; font-size: 13px; }
+.proReviewDialog form { margin-top: 16px; }
+.proReviewDialog label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+.proReviewDialog input[type=checkbox] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.proReviewTools, .proReviewRow, .proReviewActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.proReviewTools { padding: 0 11px 8px; font-size: 13px; }
+.proReviewList {
+  max-height: clamp(116px, 92dvh - 380px, 350px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.proReviewRow { padding: 9px 10px; }
+.proReviewRow + .proReviewRow { border-top: 1px solid var(--line); }
+.proReviewRow label { flex: 1; cursor: pointer; }
+.proReviewRow span { overflow-wrap: anywhere; }
+.proReviewRow small { display: block; font-weight: 400; }
+.proReviewRow select { width: auto; font-size: 13px; margin: 0; }
+.proReviewDialog .proReviewConfirm {
+  align-items: flex-start;
+  margin-top: 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.proReviewConfirm input { translate: 0 2px; }
+.proReviewActions { justify-content: flex-end; margin-top: 18px; }
+.proReviewFeedback:not(:empty) { margin-top: 12px; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 440px) {
+  .proReviewDialog { padding: 16px; }
+  .proReviewRow { flex-direction: column; align-items: stretch; gap: 5px; }
+  .proReviewRow select { margin-left: 26px; padding: 5px; }
 }
 #retention label {
   display: grid;
@@ -551,3 +766,34 @@ select {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+}
+
+@media (max-width: 760px) {
+  .readerHeader {
+    gap: 4px;
+    padding: 0 7px;
+  }
+  .readerHeader button {
+    padding: 6px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 560px) {
+  .readerHeader .brand {
+    display: none;
+  }
+}
+nav [draggable=true] { cursor: grab; }
+nav [draggable=true]:active { cursor: grabbing; }
+nav [data-drop=before] { box-shadow: inset 0 2px #ed6525; }
+nav [data-drop=after] { box-shadow: inset 0 -2px #ed6525; }
+nav [data-drop=inside], nav .dropRoot {
+  background: light-dark(#ffe3d2, #542918);
+  outline: 1px dashed #ed6525;
+  outline-offset:-1px;
+}
+nav .dropRoot { padding:12px; margin:8px 0; border-radius:8px; font-size:13px; }
+.organize { margin:12px 0; padding:12px; border:1px solid light-dark(#e6d6cc,#594338); border-radius:10px; }
+.organize summary { cursor:pointer; font-weight:600; }
+.organizeActions { display:flex; gap:8px; margin:8px 0; }
+.organize select { max-width:100%; }

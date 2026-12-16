@@ -17,4 +17,16 @@ site/browsers/
 /PLAN.md
 /PRO.md
 /release/
+/pro/public/downloads/
 /edge/
+# Provider credentials and generated Vercel site files
+*.pem
+*.p12
+*.pfx
+*.key
+*.tfstate*
+*.tfvars
+.aws/
+.npmrc
+/pro/public/landing/
+*.dpapi

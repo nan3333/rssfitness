@@ -1,0 +1,129 @@
+import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
+import { libraryPage } from "../../../../lib/server/library.js";
+import { readLibrary } from "../../../../../src/library.js";
+import { HttpError, requireAccount } from "../../../../lib/server/auth.js";
+import { transaction } from "../../../../lib/server/db.js";
+import { errorResponse, json, readJson } from "../../../../lib/server/http.js";
+
+export async function GET(request) {
+  try {
+    const { accountId } = await requireAccount(request, { entitlement: true });
+    const cursor = new URL(request.url).searchParams.get("cursor");
+    if (
+      cursor !== null &&
+      cursor !== "start" &&
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.[a-f0-9]{64}$/.test(
+        cursor,
+      )
+    )
+      return json({ error: "INVALID_CURSOR" }, 400);
+    const getPage = (position) =>
+      transaction(
+        (client) =>
+          libraryPage(
+            client,
+            accountId,
+            position === "start" ? null : position,
+          ),
+        { accountId },
+      );
+    if (cursor !== null) return json(await getPage(cursor));
+    // Legacy clients expect a complete snapshot. Never silently truncate it.
+    let bytes = 0;
+    const snapshot = await readLibrary(async (position) => {
+      const page = await getPage(position);
+      bytes += Buffer.byteLength(JSON.stringify(page));
+      if (bytes > 4_000_000)
+        throw new HttpError(413, "Update the extension to sync this library.");
+      return page;
+    });
+    return json(snapshot);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request) {
+  try {
+    const { accountId } = await requireAccount(request, { entitlement: true });
+    const { layout } = (await readJson(request, 128000)) || {};
+    if (
+      !Array.isArray(layout) ||
+      !layout.length ||
+      layout.length > 100 ||
+      !layout.every(
+        (row) =>
+          row &&
+          ["private", "public"].includes(row.kind) &&
+          typeof row.id === "string" &&
+          /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.id) &&
+          (row.folder === undefined ||
+            (typeof row.previous === "string" &&
+              typeof row.folder === "string" &&
+              row.folder.length <= 100 &&
+              row.folder === row.folder.trim())),
+      ) ||
+      new Set(layout.map((row) => row.id)).size !== layout.length
+    )
+      return json({ error: "Invalid subscription order." }, 400);
+    await transaction(
+      async (client) => {
+        await client.query("SELECT id FROM accounts WHERE id=$1 FOR UPDATE", [
+          accountId,
+        ]);
+        const current = await client.query(
+          `SELECT x.id, x.kind, COALESCE(f.name,'') AS folder FROM (
+          SELECT feed_id AS id, folder_id, 'public' AS kind FROM public_feed_memberships
+            WHERE account_id=$1 AND removed_at IS NULL
+          UNION ALL
+          SELECT id, folder_id, 'private' FROM private_feeds WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}
+        ) x LEFT JOIN folders f ON f.account_id=$1 AND f.id=x.folder_id`,
+          [accountId],
+        );
+        const members = new Map(
+          current.rows.map((row) => [row.kind + row.id, row.folder]),
+        );
+        const conflict = () =>
+          new HttpError(409, "Subscriptions changed. Refresh and try again.");
+        if (members.size !== layout.length) throw conflict();
+        const folders = new Map([["", null]]);
+        for (const row of layout) {
+          const previous = members.get(row.kind + row.id);
+          if (previous === undefined) throw conflict();
+          if (row.folder === undefined) continue;
+          if (row.previous !== previous) throw conflict();
+          if (!folders.has(row.folder)) {
+            const result = await client.query(
+              `INSERT INTO folders(account_id,name) VALUES ($1,$2)
+             ON CONFLICT(account_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`,
+              [accountId, row.folder],
+            );
+            folders.set(row.folder, result.rows[0].id);
+          }
+          const target =
+            row.kind === "private"
+              ? "private_feeds"
+              : "public_feed_memberships";
+          const key = row.kind === "private" ? "id" : "feed_id";
+          const result = await client.query(
+            `UPDATE ${target} SET folder_id=$3 WHERE account_id=$1 AND ${key}=$2 AND removed_at IS NULL`,
+            [accountId, row.id, folders.get(row.folder)],
+          );
+          if (!result.rowCount) throw conflict();
+        }
+        await client.query(
+          `INSERT INTO account_settings(account_id, settings) VALUES ($1,$2::jsonb)
+         ON CONFLICT(account_id) DO UPDATE SET settings=account_settings.settings || EXCLUDED.settings, updated_at=now()`,
+          [
+            accountId,
+            JSON.stringify({ sidebarOrder: layout.map((row) => row.id) }),
+          ],
+        );
+      },
+      { accountId },
+    );
+    return json({ ok: true });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

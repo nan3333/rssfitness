@@ -1,0 +1,78 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+function subscribed(account) {
+  return ["trialing", "active", "grace"].includes(account.status);
+}
+
+export default function BillingControls({ configured }) {
+  const [account, setAccount] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function openPortal() {
+    setBusy(true);
+    setMessage("Opening secure billing page…");
+    try {
+      const response = await fetch("/api/v1/billing/portal", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok)
+        throw new Error(result.error || "Billing request failed");
+      location.assign(result.url);
+    } catch (error) {
+      setBusy(false);
+      setMessage(error.message);
+    }
+  }
+  useEffect(() => {
+    if (!configured) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch("/api/v1/billing/status", { cache: "no-store", signal })
+      .then(async (response) => {
+        const body = await response.json();
+        if (signal.aborted) return;
+        if (!response.ok)
+          throw new Error(body.error || "Unable to read account status");
+        setAccount(body);
+      })
+      .catch((error) => {
+        if (!signal.aborted) setMessage(error.message);
+      });
+    return () => controller.abort();
+  }, [configured]);
+  if (!configured)
+    return (
+      <p className="status">Billing is unavailable in this environment.</p>
+    );
+  if (!account)
+    return <p role="status">{message || "Checking subscription…"}</p>;
+  const active = subscribed(account);
+  return (
+    <div className="billingControls">
+      <p>
+        Plan status: <strong>{account?.status || "Loading…"}</strong>
+      </p>
+      {account?.currentPeriodEnd && (
+        <p className="muted">
+          Current period ends{" "}
+          {new Date(account.currentPeriodEnd).toLocaleDateString()}.
+        </p>
+      )}
+      {active && (
+        <p>
+          <a href="/pro">Open your library</a>
+        </p>
+      )}
+      {!active && <p><a href="/pro">Choose a Pro plan</a></p>}
+      {account.hasCustomer && (
+        <button disabled={busy} onClick={openPortal}>
+          Manage billing
+        </button>
+      )}
+      <p role="status" className="status">
+        {message}
+      </p>
+    </div>
+  );
+}

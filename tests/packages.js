@@ -62,6 +62,8 @@ for (const target of ["chrome", "firefox", "edge", "safari", "source"]) {
   const files = [
     "manifest.json",
     "background.js",
+    "pro.js",
+    "pro-sync.js",
     "reader.html",
     "reader.css",
     "reader.js",

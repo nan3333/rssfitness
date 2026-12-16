@@ -1,13 +1,15 @@
 {
   "name": "rssfitness",
-  "version": "0.1.2",
+  "version": "0.5.0",
   "description": "RSS fitness local RSS and Atom reader",
   "scripts": {
     "test:edge": "node tests/browser.js --edge",
     "test:upgrade": "node tests/upgrade.js",
     "lint:firefox": "npx --yes --package=web-ext@10.10.0 web-ext lint --source-dir firefox --warnings-as-errors",
-    "test": "npm run build && node tests/packages.js && node --test tests/core.test.js && node tests/migration.js && node tests/browser.js && node tests/firefox.js && node tests/site.js",
+    "test": "npm run build && node tests/packages.js && node --test tests/core.test.js && node tests/migration.js && node tests/browser.js && node tests/pro-import.js && node tests/firefox.js && node tests/site.js",
     "build": "node build.js",
+    "build:staging": "node build.js --staging",
+    "build:local": "node build.js --local",
     "test:live": "node tests/live.js"
   },
   "keywords": [],
@@ -15,6 +17,8 @@
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
     "htmlparser2": "^12.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "saxes": "^6.0.0"
   },
   "devDependencies": {

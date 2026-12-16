@@ -1,5 +1,15 @@
+import { normalizeLibrary, proDate } from "./reader-model.js";
 import { day, policy, usage, plan, size } from "./retention.js";
-const stores = ["feeds", "content", "cache", "settings"];
+const stores = [
+  "feeds",
+  "content",
+  "cache",
+  "settings",
+  "proAuth",
+  "proCache",
+  "proOutbox",
+  "proSync",
+];
 function split(tx, f) {
   const now = Date.now();
   for (const i of f.items) {
@@ -25,11 +35,13 @@ function split(tx, f) {
   return f;
 }
 const ready = new Promise((resolve, reject) => {
-  const r = indexedDB.open("reader", 2);
+  const r = indexedDB.open("reader", 3);
   r.onupgradeneeded = (e) => {
     const db = r.result;
-    if (!e.oldVersion) db.createObjectStore("feeds", { keyPath: "url" });
-    for (const name of stores.slice(1)) db.createObjectStore(name);
+    if (!db.objectStoreNames.contains("feeds"))
+      db.createObjectStore("feeds", { keyPath: "url" });
+    for (const name of stores.slice(1))
+      if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
     // Upgrade atomically, walking one old feed at a time. Old records have no
     // reliable arrival timestamp, so start their retention period at migration.
     if (e.oldVersion === 1) {
@@ -65,18 +77,49 @@ async function transact(fn, mode = "readwrite") {
   });
 }
 export async function list() {
-  return (await transact((s) => s.getAll(), "readonly")).result;
+  const local = (await transact((s) => s.getAll(), "readonly")).result;
+  const session = await getProSession();
+  if (!session) return local;
+  const accountId = session.accountId;
+  const [remote, links] = await transact((_, tx) => [
+    tx.objectStore("proCache").getAll(
+      IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"], false, false),
+    ),
+    tx.objectStore("proCache").getAll(
+      IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"], false, false),
+    ),
+  ], "readonly");
+  // A batch import may stop before the next snapshot. Keep those local
+  // feeds visible until their Pro copies are actually available.
+  const cached = new Set(remote.result.map((feed) => feed.pro.feedId));
+  const linkedUrls = new Set(links.result.filter((row) => cached.has(row.feedId)).map((row) => row.sourceUrl));
+  // Older Pro caches only have the API timestamp. Support them offline too.
+  for (const feed of remote.result)
+    for (const item of feed.items)
+      if (item.date === undefined) item.date = proDate(item);
+  return [...local.filter((feed) => !linkedUrls.has(feed.url)), ...remote.result];
 }
 export function update(keys, fn) {
-  return transact((s, tx) => {
+  return getProSession().then((session) => transact((s, tx) => {
     for (const key of keys) {
-      const r = s.get(key);
-      r.onsuccess = () => {
-        const f = fn(r.result, key, tx);
-        if (f) s.put(split(tx, f));
-      };
+      const match = /^pro:(public|private):([0-9a-f-]{36})$/i.exec(key);
+      if (match && session) {
+        const cache = tx.objectStore("proCache");
+        const cacheKey = [session.accountId, "feed", match[2]];
+        const r = cache.get(cacheKey);
+        r.onsuccess = () => {
+          const feed = fn(r.result, key, tx);
+          if (feed) cache.put(feed, cacheKey);
+        };
+      } else {
+        const r = s.get(key);
+        r.onsuccess = () => {
+          const feed = fn(r.result, key, tx);
+          if (feed) s.put(split(tx, feed));
+        };
+      }
     }
-  });
+  }));
 }
 export function subscribe(feeds) {
   const incoming = new Map(feeds.map((f) => [f.url, f]));
@@ -93,13 +136,24 @@ export function replace(feeds) {
     for (const f of feeds) s.put(split(tx, f));
   });
 }
-export const remove = (key) =>
-  transact((s, tx) => {
+export const remove = (key) => getProSession().then((session) => {
+  const match = /^pro:(public|private):([0-9a-f-]{36})$/i.exec(key);
+  if (match && session)
+    return transact((_, tx) => tx.objectStore("proCache").delete([session.accountId, "feed", match[2]]));
+  return transact((s, tx) => {
     s.delete(key);
     const range = IDBKeyRange.bound([key], [key, []]);
     for (const name of ["content", "cache"]) tx.objectStore(name).delete(range);
   });
+});
 export async function content(url, id) {
+  const match = /^pro:(public|private):([0-9a-f-]{36})$/i.exec(url);
+  const session = await getProSession();
+  if (match && session) {
+    const result = await transact((_, tx) => tx.objectStore("proCache").get([session.accountId, "feed", match[2]]), "readonly");
+    const item = result.result?.items.find((entry) => entry.id === id);
+    return item ? { body: item.body, markup: item.markup, images: item.images, full: item.full } : null;
+  }
   const [body, full] = await transact(
     (s, tx) =>
       ["content", "cache"].map((n) => tx.objectStore(n).get([url, id])),
@@ -108,6 +162,14 @@ export async function content(url, id) {
   return body.result ? { ...body.result, full: full.result } : null;
 }
 export function saveArticle(url, item, full) {
+  if (/^pro:(public|private):[0-9a-f-]{36}$/i.test(url))
+    return update([url], (feed) => {
+      const found = feed?.items.find((entry) => entry.id === item.id && entry.link === item.link);
+      if (!found) return;
+      found.full = full;
+      found.cached = Date.now();
+      return feed;
+    });
   return update([url], (f, key, tx) => {
     const i = f?.items.find((i) => i.id === item.id && i.link === item.link);
     if (!i) return;
@@ -147,6 +209,143 @@ export function configure(value) {
   return transact((s, tx) =>
     tx.objectStore("settings").put(policy(value), "policy"),
   );
+}
+
+export function putProSource(accountId, sourceUrl, feedId, kind = "public") {
+  return transact((_, tx) => tx.objectStore("proCache").put({ sourceUrl, feedId, kind }, [accountId, "source", sourceUrl]));
+}
+export function proFeedMap(accountId, sourceUrl) {
+  return transact((_, tx) => tx.objectStore("proCache").get([accountId, "source", sourceUrl]), "readonly");
+}
+export function removeProSource(accountId, sourceUrl) {
+  return transact((_, tx) => tx.objectStore("proCache").delete([accountId, "source", sourceUrl]));
+}
+export function replaceProLibrary(accountId, library) {
+  return transact((_, tx) => {
+    const cache = tx.objectStore("proCache");
+    const range = IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"], false, false);
+    const previous = cache.getAll(range);
+    previous.onsuccess = () => {
+      const oldByFeed = new Map(previous.result.map((feed) => [feed.pro.feedId, feed]));
+      for (const feed of previous.result) cache.delete([accountId, "feed", feed.pro.feedId]);
+      for (const feed of normalizeLibrary(library, accountId)) {
+        const old = oldByFeed.get(feed.pro.feedId);
+        feed.photos = old?.photos;
+        feed.reading = old?.reading;
+        const previousItems = new Map(old?.items.map(item => [item.id, item]));
+        for (const item of feed.items) {
+          const prior = previousItems.get(item.id);
+          if (prior?.link === item.link && prior?.full) {
+            item.full = prior.full;
+            item.cached = prior.cached;
+          }
+          if (prior && item.read === prior.read && item.star === prior.star)
+            item.changed = prior.changed;
+        }
+        cache.put(feed, [accountId, "feed", feed.pro.feedId]);
+      }
+    };
+  });
+}
+export function enqueueProOperations(accountId, payloads) {
+  const operations = [];
+  return transact((_, tx) => {
+    const state = tx.objectStore("proSync");
+    const key = "state:" + accountId;
+    const read = state.get(key);
+    read.onsuccess = () => {
+      const current = read.result || { cursor: "0", deviceSequence: 0 };
+      let sequence = current.deviceSequence;
+      for (const payload of payloads) {
+        const operation = { ...payload, id: crypto.randomUUID(), sequence: ++sequence };
+        operations.push(operation);
+        tx.objectStore("proOutbox").put({ ...operation, accountId }, [accountId, operation.id]);
+      }
+      state.put({ ...current, deviceSequence: sequence }, key);
+    };
+  }).then(() => operations);
+}
+export async function enqueueProOperation(accountId, payload) {
+  return (await enqueueProOperations(accountId, [payload]))[0];
+}
+
+export async function getProSources(accountId) {
+  const rows = await transact((_, tx) => tx.objectStore("proCache").getAll(
+    IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"], false, false),
+  ), "readonly");
+  return rows.result;
+}
+
+export async function getProState(accountId) {
+  const row = await transact((_, tx) => tx.objectStore("proSync").get("state:" + accountId), "readonly");
+  return row.result || { cursor: "0", deviceSequence: 0 };
+}
+
+export async function updateProItem(accountId, feedId, itemId, field, value) {
+  return transact((_, tx) => {
+    const cache = tx.objectStore("proCache");
+    const key = [accountId, "feed", feedId];
+    const row = cache.get(key);
+    row.onsuccess = () => {
+      const feed = row.result;
+      const item = feed?.items.find((entry) => entry.id === itemId);
+      if (!item) return;
+      item[field] = value;
+      cache.put(feed, key);
+    };
+  });
+}
+
+export async function getProSession() {
+  return (await transact((_, tx) => tx.objectStore("proAuth").get("session"), "readonly")).result;
+}
+export function saveProSession(session, { offerImport = false } = {}) {
+  return transact((_, tx) => {
+    tx.objectStore("proAuth").put(session, "session");
+    if (offerImport)
+      tx.objectStore("proSync").put(true, "import:" + session.deviceId);
+  });
+}
+// Claim once across reader tabs, only after the first successful Pro sync.
+export async function takeImportOffer(deviceId) {
+  const pending = await transact((_, tx) => {
+    const sync = tx.objectStore("proSync");
+    const key = "import:" + deviceId;
+    const result = sync.get(key);
+    sync.delete(key);
+    return result;
+  });
+  return pending.result;
+}
+export function clearProSession() {
+  return transact((_, tx) => tx.objectStore("proAuth").delete("session"));
+}
+export function putProOperation(accountId, operation) {
+  return transact((_, tx) =>
+    tx.objectStore("proOutbox").put({ ...operation, accountId }, [accountId, operation.id]),
+  );
+}
+export async function getProOperations(accountId, limit = 100) {
+  const result = await transact(
+    (_, tx) => tx.objectStore("proOutbox").getAll(IDBKeyRange.bound([accountId, ""], [accountId, "\uffff"], false, false)),
+    "readonly",
+  );
+  return result.result.sort((a, b) => a.sequence - b.sequence).slice(0, limit);
+}
+export function removeProOperation(accountId, operationId) {
+  return transact((_, tx) => tx.objectStore("proOutbox").delete([accountId, operationId]));
+}
+export function getProCursor(accountId) {
+  return transact((_, tx) => tx.objectStore("proSync").get("cursor:" + accountId), "readonly");
+}
+export function setProCursor(accountId, cursor) {
+  return transact((_, tx) => tx.objectStore("proSync").put(cursor, "cursor:" + accountId));
+}
+export function clearProLocal() {
+  return transact((_, tx) => {
+    for (const name of ["proAuth", "proCache", "proOutbox", "proSync"])
+      tx.objectStore(name).clear();
+  });
 }
 export function clean(mode = "daily") {
   return transact((s, tx) => {

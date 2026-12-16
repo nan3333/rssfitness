@@ -9,6 +9,7 @@ let resend = false,
   photos = 0,
   trackers = 0,
   offline = false;
+const missingArticle = Promise.withResolvers();
 const server = http.createServer((req, res) => {
   if (req.url === "/tracker") trackers++;
   if (offline) {
@@ -32,8 +33,7 @@ const server = http.createServer((req, res) => {
     );
   }
   if (req.url === "/missing") {
-    res.writeHead(404);
-    return res.end();
+    return missingArticle.promise.then(() => res.writeHead(404).end());
   }
   if (req.url.startsWith("/bulk/")) {
     const n = Number(req.url.split("/").pop());
@@ -149,6 +149,9 @@ try {
   await click("#settings");
   await p.waitForSelector("#access[aria-checked=true]");
   await audit("settings");
+  assert.equal(await p.inputValue("#defaultphotos"), "always");
+  await p.selectOption("#defaultphotos", "mode");
+  await p.selectOption("#defaultreading", "ask");
   await p.evaluate(() => localStorage.removeItem("onboarded"));
   await p.reload();
   await click("#privateMode");
@@ -167,6 +170,9 @@ try {
         : original(options);
   });
   await click("#add");
+  await p.fill("#url", "https://www.patreon.com/rss/example?auth=fixture");
+  assert.equal(await p.inputValue("#subscription [name=kind]"), "private");
+  assert.equal(await p.isDisabled("#subscription option[value=public]"), true);
   await p.fill("#url", "https://denied.invalid/feed");
   await click("#subscription .primary");
   await check("#subscription", "Permission declined. No changes made.");
@@ -185,8 +191,11 @@ try {
   assert.equal(await p.locator(".storyText strong").count(), 1);
   assert.equal(await p.locator(".storyText a[href],.storyText img").count(), 0);
   assert.equal(photos, 0);
+  const loadArticle = p.getByRole("button", { name: "Load full article", exact: true });
+  assert.equal(await loadArticle.count(), 1);
   await click(".extract");
   await check(".storyText", "Inside the original article");
+  assert.equal(await loadArticle.count(), 0);
   assert.equal(
     await p.locator(".storyText a").first().getAttribute("href"),
     base + "/related",
@@ -413,9 +422,14 @@ try {
   await click("#editor .primary");
   await p.locator(".row").nth(1).click();
   await check(".storyText", "Short entry");
+  await p.locator(".storyStatus").filter({ hasText: "Loading article" }).waitFor();
+  assert.equal(await loadArticle.count(), 0);
+  missingArticle.resolve();
   await p.locator(".storyStatus").filter({ hasText: "404" }).waitFor();
+  assert.equal(await loadArticle.count(), 1);
   await click(".row");
   await check(".storyText", "Inside the original article");
+  assert.equal(await loadArticle.count(), 0);
   assert.equal(await p.locator(".showImages,.storyText img").count(), 0);
   await click("#edit");
   await p.selectOption("#overridereading", "feed");
@@ -536,12 +550,58 @@ try {
   );
   await p.waitForSelector('.star[aria-pressed="true"]');
   assert.deepEqual(findings, []);
+  // A saved Patreon sign-up page must not displace the actual feed entry.
+  offline = true; // Keep the automatic post-restore refresh from replacing the fixture.
+  const episode = saved.feeds[0].items[0];
+  saved.feeds[0].items = [episode];
+  saved.feeds[0].reading = "auto";
+  episode.title = "Patreon episode";
+  episode.received = Date.now();
+  episode.cached = Date.now();
+  episode.link = "https://www.patreon.com/posts/episode-123";
+  episode.body = "Member episode notes";
+  episode.markup = '<p>Member episode notes</p><audio src="/track.mp3"></audio>';
+  episode.full = "<p>To access this whole post, join Patreon today.</p>";
+  await upload("#restore", {
+    name: "episode.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await p.waitForSelector("#refresh:enabled");
+  await p.locator(".row").filter({ hasText: "Patreon episode" }).click();
+  await check(".storyText", "Member episode notes");
+  await p.waitForSelector(".storyMedia audio[controls]");
+  assert.equal(await p.locator(".extract").count(), 0);
+  assert.doesNotMatch(await p.innerText(".body"), /join Patreon|Saved on this device/);
+  saved.feeds = ["Alpha", "Beta", "Charlie"].map((title, index) => ({
+    ...saved.feeds[0], title, url: base + "/layout/" + index,
+    items: [], folder: index === 2 ? "" : "Podcasts",
+  }));
+  await upload("#restore", {
+    name: "layout.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  const nav = p.locator("nav");
+  const navItem = name => nav.locator('button[title$="' + name + '"]' + ':not(.disclosure)');
+  await navItem("Charlie").dragTo(navItem("Podcasts"));
+  await p.waitForSelector("nav .child[title$=Charlie]");
+  await navItem("Charlie").dragTo(navItem("Alpha"), {targetPosition:{x:35,y:3}});
+  await p.waitForSelector("nav .child:first-child[title$=Charlie]");
+  await click("#settings");
+  await click(".organize summary");
+  await p.fill(".organize [name=rename]", "Interviews");
+  await p.getByRole("button",{name:"Rename folder"}).click();
+  await p.locator(".organize [role=status]").filter({hasText:"Saved."}).waitFor();
+  await p.reload();
+  await navItem("Interviews").waitFor();
+  assert.deepEqual((await nav.locator(".child span").allTextContents()).map(t=>t.replace(/^⚠ /,"")), ["Charlie","Alpha","Beta"]);
   console.log(
     edge
       ? "Edge extension workflows passed"
       : "Chrome extension workflows passed",
   );
 } finally {
+  missingArticle.resolve();
   await ctx.close();
   server.close();
 }

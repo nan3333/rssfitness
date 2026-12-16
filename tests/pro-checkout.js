@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+
+// Render the real subscription gate in isolation. No Clerk credentials or Stripe calls.
+const bundle = await build({
+  stdin: {
+    contents: `
+      import { StrictMode } from "react";
+      import { createRoot } from "react-dom/client";
+      import ProSession from "./app/pro/pro-session.jsx";
+      const root = createRoot(document.body);
+      window.renderSession = (auth) => {
+        window.testAuth = auth;
+        root.render(<StrictMode><ProSession initialSignedIn={false} landing="Public landing" plans="Choose a plan">Reader</ProSession></StrictMode>);
+      };
+      window.renderSession({isLoaded: true, isSignedIn: true, userId: "first"});
+    `,
+    loader: "jsx",
+    resolveDir: process.cwd() + "/pro",
+  },
+  plugins: [{
+    name: "test-session",
+    setup(builder) {
+      builder.onResolve({ filter: /^@clerk\/nextjs$/ }, () => ({ path: "auth", namespace: "mock" }));
+      builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({
+        contents: "export const useAuth = () => window.testAuth;",
+      }));
+    },
+  }],
+  jsx: "automatic",
+  bundle: true,
+  write: false,
+});
+const browser = await chromium.launch();
+try {
+  for (const [status, plan, expected, query] of [
+    ["inactive", "monthly", ["monthly"]],
+    ["inactive", "yearly", ["yearly"]],
+    ["active", "monthly", []],
+    ["inactive", "", []],
+    ["active", "", []],
+    ["inactive", "unknown", []],
+    ["inactive", "", [], "checkout=cancelled"],
+    ["pending", "", [], "checkout=complete"],
+  ]) {
+    const page = await browser.newPage();
+    const requests = [];
+    let confirmed = false;
+    await page.route("**/*", (route) => {
+      const request = route.request();
+      switch (new URL(request.url()).pathname) {
+        case "/pro":
+          return route.fulfill({ contentType: "text/html", body: "<body></body>" });
+        case "/api/v1/billing/status":
+          if (status === "pending") {
+            const current = confirmed ? "active" : "inactive";
+            if (current === "inactive") setTimeout(() => { confirmed = true; }, 500);
+            return route.fulfill({ json: { status: current } });
+          }
+          return route.fulfill({ json: { status } });
+        case "/api/v1/billing/checkout":
+          requests.push(request.postDataJSON().plan);
+          return route.fulfill({ json: { url: "#checkout" } });
+        default:
+          return route.abort();
+      }
+    });
+    await page.goto("https://preview.test/pro?" + (query || "plan=" + plan));
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+    if (expected.length) {
+      await page.waitForURL("https://preview.test/pro#checkout");
+    } else {
+      await page.getByText(status === "active" || status === "pending" ? "Reader" : "Choose a plan").waitFor();
+    }
+    if (status === "active" && !plan) {
+      await page.evaluate(() => window.renderSession({ isLoaded: true, isSignedIn: false }));
+      await page.getByText("Public landing").waitFor();
+      await page.evaluate(() => window.renderSession({ isLoaded: true, isSignedIn: true, userId: "second" }));
+      await page.getByText("Reader").waitFor();
+    }
+    assert.deepEqual(requests, expected);
+    await page.close();
+  }
+  console.log("Plan handoff, active account and invalid plan checks passed");
+} finally {
+  await browser.close();
+}

@@ -11,7 +11,25 @@ assert(
 );
 if (process.env.GITHUB_REF_TYPE === "tag")
   assert.equal(process.env.GITHUB_REF_NAME, "v" + version);
-const destination = "release/v" + version;
+const localBuild = process.argv.includes("--local");
+const staging = process.argv.includes("--staging");
+if (staging) {
+  assert(!localBuild && !process.argv.includes("--site-only"), "Choose one build target");
+  assert(process.env.PRO_ORIGIN, "Set PRO_ORIGIN to the protected Vercel staging origin");
+}
+const destination = (staging ? "release/staging/v" : localBuild ? "release/local/v" : "release/v") + version;
+const output = staging ? destination + "/" : "";
+const chromeDir = output + "chrome";
+const proOrigin = localBuild ? "http://localhost:3000" : process.env.PRO_ORIGIN || "https://rss.fitness";
+const parsedProOrigin = new URL(proOrigin);
+assert.equal(parsedProOrigin.origin, proOrigin.replace(/\/$/, ""), "PRO_ORIGIN must be an origin without a path");
+assert(
+  parsedProOrigin.protocol === "https:" ||
+    (parsedProOrigin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsedProOrigin.hostname)),
+  "PRO_ORIGIN must use HTTPS except for local development",
+);
+if (staging) assert(parsedProOrigin.protocol === "https:" && parsedProOrigin.hostname.endsWith(".vercel.app"), "Use a Vercel HTTPS staging origin");
+console.log("Extension Pro server:", parsedProOrigin.origin);
 fs.mkdirSync(destination, { recursive: true });
 const checksums = [];
 const icons = {};
@@ -68,15 +86,15 @@ function icon(size, padding = 0) {
     }
   return PNG.sync.write(png);
 }
-fs.mkdirSync("chrome", { recursive: true });
+fs.mkdirSync(chromeDir, { recursive: true });
 for (const size of [16, 32, 48, 128]) {
   icons[size] = "icon" + size + ".png";
-  fs.writeFileSync("chrome/" + icons[size], icon(size, size === 128 ? 16 : 0));
+  fs.writeFileSync(chromeDir + "/" + icons[size], icon(size, size === 128 ? 16 : 0));
 }
-fs.writeFileSync("site/icon.png", icon(128));
+if (!staging) fs.writeFileSync("site/icon.png", icon(128));
 fs.writeFileSync(destination + "/store-icon-300.png", icon(300));
 fs.mkdirSync("site/browsers", { recursive: true });
-const browserIcons = ["chrome", "edge", "firefox", "safari"].map((name) => {
+const browserIcons = staging ? [] : ["chrome", "edge", "firefox", "safari"].map((name) => {
   const file = "site/browsers/" + name + ".png";
   fs.copyFileSync(
     "node_modules/@browser-logos/" + name + "/" + name + "_128x128.png",
@@ -84,11 +102,14 @@ const browserIcons = ["chrome", "edge", "firefox", "safari"].map((name) => {
   );
   return file;
 });
+if (process.argv.includes("--site-only")) process.exit(0);
 await build({
-  entryPoints: ["src/reader.js", "src/background.js"],
+  entryPoints: ["src/reader.js", "src/background.js", "src/pro-sync.js", "src/pro.js"],
   bundle: true,
-  outdir: "chrome",
+  outdir: chromeDir,
   target: "es2022",
+  jsx: "automatic",
+  define: { __RSS_STAGING__: JSON.stringify(staging), "process.env.NODE_ENV": '"production"', __RSS_PRO_ORIGIN__: JSON.stringify(parsedProOrigin.origin) },
   legalComments: "inline",
   // Readability operates only on our detached allowlisted document. Preserve
   // its retry logic without parsing markup again or copying raw noscript HTML.
@@ -161,30 +182,33 @@ const apache = fs
   .trimEnd();
 assert(apache.endsWith("END OF TERMS AND CONDITIONS"));
 fs.writeFileSync(
-  "chrome/NOTICE.txt",
+  chromeDir + "/NOTICE.txt",
   "RSS fitness — All rights reserved.\nMozilla Readability modified by RSS fitness to clone DOM nodes in place of HTML assignments.\n\n" +
     notices +
     "\n\n" +
     apache +
     "\n",
 );
-for (const file of ["reader.css", "reader.html"])
-  fs.copyFileSync("src/" + file, "chrome/" + file);
-fs.copyFileSync("site/theme.js", "chrome/theme.js");
+fs.copyFileSync("src/reader.css", chromeDir + "/reader.css");
+fs.copyFileSync("src/reader.html", chromeDir + "/reader.html");
+fs.copyFileSync("src/theme-init.js", chromeDir + "/theme.js");
 const common = [
   "theme.js",
   ...Object.values(icons),
   "reader.js",
+  "pro.js",
+  "pro-sync.js",
   "background.js",
   "reader.html",
   "reader.css",
   "NOTICE.txt",
 ];
-for (const dir of ["chrome", "firefox", "edge", "safari"]) {
-  const ff = dir === "firefox";
+for (const browser of ["chrome", "firefox", "edge", "safari"]) {
+  const dir = output + browser;
+  const ff = browser === "firefox";
   const manifest = {
     manifest_version: 3,
-    name: "RSS fitness",
+    name: staging ? "RSS fitness (Staging)" : "RSS fitness",
     version,
     description:
       "A local RSS and Atom inbox with folders, stars and keyboard shortcuts.",
@@ -196,15 +220,15 @@ for (const dir of ["chrome", "firefox", "edge", "safari"]) {
       ? { scripts: ["background.js"] }
       : { service_worker: "background.js" },
   };
-  if (dir !== "chrome") {
+  if (browser !== "chrome") {
     fs.mkdirSync(dir, { recursive: true });
     for (const file of common)
-      fs.copyFileSync("chrome/" + file, dir + "/" + file);
+      fs.copyFileSync(chromeDir + "/" + file, dir + "/" + file);
   }
   if (ff) {
     manifest.browser_specific_settings = {
       gecko: {
-        id: "{181a4397-ba7a-4127-bd2b-1d6e7bfeaebc}",
+        id: staging ? "staging@rss.fitness" : "{181a4397-ba7a-4127-bd2b-1d6e7bfeaebc}",
         strict_min_version: "142.0",
         data_collection_permissions: { required: ["browsingActivity"] },
       },
@@ -213,7 +237,7 @@ for (const dir of ["chrome", "firefox", "edge", "safari"]) {
   fs.writeFileSync(dir + "/manifest.json", JSON.stringify(manifest, null, 2));
 
   pack(
-    dir,
+    browser,
     [...common, "manifest.json"].map((f) => dir + "/" + f),
     dir.length + 1,
   );
@@ -227,26 +251,43 @@ function pack(name, files, skip = 0) {
     mtime: new Date(2000, 0, 1, 0, 0, 0),
     level: 9,
   });
-  const filename = "rssfitness-" + version + "-" + name + ".zip";
+  const filename = "rssfitness-" + version + (staging ? "-staging-" : "-") + name + ".zip";
   fs.writeFileSync(destination + "/" + filename, bytes);
   checksums.push(
     createHash("sha256").update(bytes).digest("hex") + "  " + filename,
   );
-  if (["chrome", "firefox", "source"].includes(name))
+  if (!staging && ["chrome", "firefox", "source"].includes(name))
     fs.writeFileSync("site/" + name + ".zip", bytes);
 }
 // Explicit allowlist. A local file must never silently become part of a download.
-pack("source", [
+if (!staging) pack("source", [
   ...browserIcons,
+  "packages/reader-core/index.js",
+  "packages/reader-core/privacy.js",
+  "src/sidebar.js",
+  "src/library.js",
+  "tests/sidebar.test.js",
+  "packages/reader-core/package.json",
   "src/article.js",
   "src/background.js",
   "src/core.js",
   "src/reader.css",
   "src/reader.html",
+  "src/reader-header.js",
+  "src/extension-ui.jsx",
+  "src/reader-app.jsx",
+  "src/reader-article.jsx",
+  "src/reader-dialogs.jsx",
+  "src/reader-model.js",
+  "src/reader-theme.jsx",
+  "src/theme-init.js",
   "src/reader.js",
+  "src/pro.js",
+  "src/pro-sync.js",
   "src/retention.js",
   "src/store.js",
   "tests/browser.js",
+  "tests/pro-import.js",
   "tests/core.test.js",
   "tests/firefox.js",
   "tests/live-articles.js",
@@ -274,3 +315,11 @@ fs.writeFileSync(
   destination + "/SHA256SUMS.txt",
   checksums.sort().join("\n") + "\n",
 );
+if (staging) process.exit(0);
+const localDownloads = "pro/public/downloads";
+fs.mkdirSync(localDownloads, { recursive: true });
+for (const browser of ["chrome", "edge", "firefox", "safari"])
+  fs.copyFileSync(
+    `${destination}/rssfitness-${version}-${browser}.zip`,
+    `${localDownloads}/rssfitness-${version}-${browser}.zip`,
+  );

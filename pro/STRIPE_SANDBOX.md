@@ -1,0 +1,94 @@
+# Stripe test sandbox walkthrough
+
+Use a dedicated Stripe sandbox (or Test mode on accounts that still use the older Dashboard flow) for local development and staging. Keep the app's test database and test Clerk instance separate too. Stripe objects, API keys, and webhook signing secrets belong to one sandbox; do not mix IDs or secrets from another sandbox or from Live mode.
+
+This app uses Stripe Checkout for subscriptions and Stripe's hosted customer portal for billing management. The server selects a configured monthly or yearly Price ID. Pro access is updated only when the app receives and verifies a `customer.subscription.*` webhook, so returning from Checkout by itself does not grant access.
+
+## 1. Create the Stripe sandbox
+
+1. Sign in to the [Stripe Dashboard](https://dashboard.stripe.com/).
+2. Create a sandbox for this app from the Dashboard sandbox controls, or turn on **Test mode** if your account uses that mode. Confirm the Dashboard clearly shows the sandbox/test environment before creating anything.
+3. Work only in this environment for the steps below. Stripe keeps sandbox/test objects and keys separate from Live mode.
+
+Stripe's [API keys guide](https://docs.stripe.com/keys) explains the separation between test and live credentials. For this app, the server key must be the secret key for this exact sandbox (usually `sk_test_...`). This app does not need a publishable Stripe key: Checkout and the customer portal are opened through server-created sessions.
+
+## 2. Create the subscription product and prices
+
+1. In the sandbox Dashboard, open **Product catalogue** and create one product, such as **RSS fitness Pro**.
+2. Add a recurring monthly price and a recurring yearly price. Choose the intended currency and amounts. Use a one-month interval for monthly and a one-year interval for yearly.
+3. Save both prices. Open each price's details and copy its `price_...` ID. Use the IDs for the sandbox prices, not the product ID and not Live-mode price IDs.
+
+The app sends these configured prices to Checkout as the only allowed plans. The buttons are labelled **Choose monthly** and **Choose yearly** in `/pro/account`.
+
+## 3. Configure the customer portal
+
+The app creates customer portal sessions at `/api/v1/billing/portal`; the Stripe account's default customer portal configuration applies.
+
+1. Open the Dashboard's **Settings → Billing → Customer portal** (Stripe may label the entry **Customer portal** under Billing).
+2. In the sandbox configuration, enable subscription cancellation. Choose cancellation at the end of the billing period for a typical subscription, and enable payment-method updates and invoice history as appropriate.
+3. If customers should switch between monthly and yearly plans in the portal, enable subscription updates and add both prices to the eligible product/price list. The prices must belong to the product used for the subscription.
+4. Save and make this the default portal configuration for the sandbox. Review the portal in Stripe's preview.
+
+The portal is optional for creating Checkout subscriptions, but required to exercise **Manage billing** successfully. See Stripe's [customer portal configuration guide](https://docs.stripe.com/customer-management/configure-portal).
+
+## 4. Configure the app environment
+
+In `pro/.env.local` (copy `pro/.env.example` first), set the server-side billing values:
+
+```dotenv
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_PRICE_MONTHLY=price_...
+STRIPE_PRICE_YEARLY=price_...
+PUBLIC_APP_URL=http://localhost:3000
+```
+
+Use IDs and the secret key copied from the same sandbox. `PUBLIC_APP_URL` must be the public origin of the app being tested; local development can use `http://localhost:3000`. It is used to construct the Checkout return URLs and customer portal return URL. Restart the app after changing environment values.
+
+The account page also needs the app's test Clerk keys and database configuration before a signed-in test user can start Checkout. Follow [pro/README.md](README.md) for the isolated database, worker, Clerk, and encryption setup. Keep `.env.local` out of Git and do not put Stripe secret values in browser code.
+
+## 5. Connect a webhook
+
+The receiver is `POST /api/webhooks/stripe`. It needs the exact signing secret for the webhook destination that sends to the app.
+
+### Local app with Stripe CLI
+
+1. Install and authenticate the [Stripe CLI](https://docs.stripe.com/stripe-cli).
+2. Run the app at `http://localhost:3000`.
+3. In another terminal, run:
+
+   ```sh
+   stripe listen --forward-to localhost:3000/api/webhooks/stripe
+   ```
+
+4. Copy the `whsec_...` signing secret printed by `stripe listen` into `STRIPE_WEBHOOK_SECRET` in `pro/.env.local`, then restart the app. This CLI secret is for that local listener; do not substitute a Dashboard endpoint's secret.
+5. Keep the CLI listener running while you test. It forwards Stripe sandbox events to the local app.
+
+### Public staging app
+
+For a staging URL reachable by Stripe, create a webhook destination in the same sandbox, with URL `https://<staging-host>/api/webhooks/stripe`. Select these event types:
+
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+These are the subscription lifecycle events the route processes. Copy that destination's signing secret (`whsec_...`) into the staging server's `STRIPE_WEBHOOK_SECRET`, then redeploy/restart. Do not put the secret in a `NEXT_PUBLIC_` variable. Stripe's [webhook guide](https://docs.stripe.com/webhooks) describes creating and inspecting destinations.
+
+## 6. Run a test subscription
+
+1. Start the app and sign in with a disposable test account at `/pro`.
+2. Choose monthly or yearly. Checkout should open Stripe-hosted payment. Use a Stripe [test card number](https://docs.stripe.com/testing) such as `4242 4242 4242 4242`, with a future expiration date and any valid CVC and postal code. Use a fictional test identity and do not enter real card details.
+3. Complete Checkout. The app returns to `/pro?checkout=complete`; allow a moment for the webhook, then reload. The reader opens when the signed webhook grants access. Open Account and billing to manage the subscription.
+4. Open **Manage billing** and verify the customer portal opens, displays the subscription, and offers the options enabled in step 3.
+5. Cancel the test subscription in the portal. Check the Stripe Dashboard's webhook delivery and the app account status. With end-of-period cancellation, the subscription stays entitled until its period ends; use a test clock if you need to exercise renewal or period-end behavior without waiting.
+
+## Troubleshooting
+
+- **Checkout says billing is unavailable:** check `STRIPE_SECRET_KEY`, both `STRIPE_PRICE_*` values, and `PUBLIC_APP_URL`; restart the app. Confirm the price IDs belong to the same sandbox as the key.
+- **Checkout opens but status stays inactive:** inspect the webhook delivery. Check the destination URL, selected subscription events, and whether `STRIPE_WEBHOOK_SECRET` matches the current CLI listener or Dashboard destination. The webhook requires a successful Stripe API retrieval and database access before it updates entitlements.
+- **Signature verification fails locally:** copy the current `whsec_...` emitted by the running `stripe listen` process. A regenerated listener secret will not match the previous value.
+- **Manage billing errors:** confirm that the test account has completed checkout, and that a default customer portal configuration is enabled in the same sandbox.
+- **Wrong-mode or missing price:** retrieve the sandbox price IDs again and ensure the app's `sk_test_...` key is from that same sandbox. Live and sandbox objects are not interchangeable.
+
+## Clean up
+
+Use disposable app accounts and sandbox customers. Cancel test subscriptions when finished and remove local secrets when the test environment is retired. Sandbox activity does not charge real cards; still treat credentials as secrets and keep the test database isolated from production data.
