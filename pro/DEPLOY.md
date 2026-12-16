@@ -1,6 +1,29 @@
 # Deploy RSS fitness Pro
 
-Use a staging project with synthetic data and separate provider credentials first. The repository contains the build and database automation. No push should have access to a database owner connection.
+## Production readiness
+
+**December 15, 2026 · Staging verified · Paid launch on hold**
+
+The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
+
+| Area | Status | Evidence or remaining work |
+| --- | --- | --- |
+| Build and deployment | Verified on staging | GitHub tests passed. Both projects deployed with the rotated secret. The protected web app served the landing page and Pro. Anonymous library requests returned 401. |
+| Background collection | Verified on staging | A scheduled run collected 32 entries from an encrypted test feed. The jobs host rejected unauthenticated collection and returned 404 for the Pro page. Cron checks every five minutes. Feeds default to hourly refresh. |
+| Private feed handling | Verified on staging | Local and hosted private feeds use separate key scopes. The collector decrypted a test link. Publisher passwords are unsupported. A production key recovery drill remains open. |
+| Billing | Partially verified | Stripe sandbox subscription creation, cancellation and duplicate delivery were checked. Invalid signatures returned 400. Both paid checkout journeys, renewals, failed payments and plan changes still need end-to-end verification. |
+| Database migrations | Verified on staging | The clone and shared test database matched 0001. Both accepted the baseline and migrations through 0003, then a clean repeat run. A rollback-only test preserved a star and a recent entry while removing an old unstarred entry. |
+| Storage and stars | Automated tests passed | The private article quota was tested at 250 MB and one byte over. Both public and private stars beyond the newest 100 entries sync. Shared public content is outside the allowance. |
+| Recovery | Rehearsed on test data | A local backup restored into a fresh database. The Neon clone recovered a local private link and the separate staging key backup decrypted a synthetic private feed. Production needs its own restore drill. |
+| Reader and account isolation | Independent review pending | Synthetic extension import, privacy, retry and recovery tests passed. A separate reviewer must verify the running system with two accounts. |
+| Production infrastructure | Pending | Dedicated database, live provider settings, recovery, monitoring, release controls and domain cutover remain open. The staging workflow cannot publish the live app. |
+
+### Remaining steps in order
+
+1. **Verify the release candidate independently.** Use clean synthetic accounts and feeds. Record results for the [release checklist](#release-checklist) and [Stripe sandbox journeys](STRIPE_SANDBOX.md). Include free mode with no Pro traffic, both billing intervals from signup through activation, failed payment recovery, device revocation, offline replay and cross-account isolation. Resolve failures before enabling live payments.
+2. **Prepare a controlled release.** Review and merge the staging changes to main when approved. Confirm Pages publishing is disabled on main. The manual [migration workflow](../.github/workflows/migrate.yml) requires main and does not perform the initial legacy baseline. Protect both database environments with reviewers and run the workflow against staging first. Choose a reviewed production commit and record the rollback procedure.
+3. **Provision production separately.** Create a fresh database with restricted app and worker roles. Apply migrations, configure production-only secrets, Clerk redirects, Stripe prices and portal, signed webhook, cron and firewall rules. Run the [live configuration check](#runtime-and-billing). Set alerts for failed billing events, overdue feeds, database growth and spending. Test the protected production deployment before switching DNS.
+4. **Cut over and verify.** Save the existing DNS records and rollback target. Follow [Hosting and DNS](#hosting-and-dns). Verify TLS, login, both plan links, signed callbacks, scheduled collection and extension sync on the final domain before opening paid access. Keep the previous site available during cutover.
 
 ## Hosting and DNS
 
@@ -33,8 +56,16 @@ Use a dedicated PostgreSQL database with pgcrypto support. Take a snapshot first
 - Put the direct TLS owner URL only in a protected release environment as `MIGRATION_DATABASE_URL`. Set `APP_LOGIN_ROLE` and `WORKER_LOGIN_ROLE` to the two login names. The runner applies role memberships when those names are provided. Without them it sets up the group roles only.
 - For GitHub Actions, configure protected environments `database-staging` and `database-production`, restricted to main with required reviewers. Set the owner URL as an environment secret and the login names as environment variables. Run **Apply Pro database migrations** from main, first for staging. The workflow is manual and never runs on pull requests.
 - Alternatively run `npm ci --prefix pro` then `node pro/db/migrate.js` from the repository root with the same release environment. The runner uses a transaction, an advisory lock and checksums. Add new numbered files under `db/migrations`. Never edit an applied migration or roles.sql.
-- For a previously hand-installed schema only, first compare it to 0001, check role ownership and test on a disposable clone. Run `node pro/db/migrate.js --baseline-existing` once. This trusts the original table definitions after limited RLS checks, reapplies grants and the cleanup function, and runs later migrations. Account-specific test data encrypted with LOCAL_FEED_KEY cannot be moved to production. Re-enroll private feeds in production using a new keyring.
+- For a previously hand-installed schema only, first compare it to 0001, check role ownership and test on a disposable clone. Run `node pro/db/migrate.js --baseline-existing` once. Install dev dependencies for this one-time check. It compares tables, columns, constraints, indexes, row security, triggers and functions against an ephemeral PostgreSQL database built from 0001. It checks table ownership before recording the baseline and applying grants and later migrations. Investigate any mismatch before proceeding. Normal migrations do not need dev dependencies. Account-specific test data encrypted with LOCAL_FEED_KEY cannot be moved to production. Re-enroll private feeds in production using a new keyring.
 - Runtime `DATABASE_URL` and `DATABASE_URL_WORKER` must be the corresponding restricted, pooled TLS connections. Never provide the owner URL to the web build or worker. For rollback, revert the deployment to a compatible build and use a tested database restore or forward fix. There is no destructive down migration.
+
+## Storage and recovery
+
+The collector and public-to-private conversion share an account lock. Each account has 250,000,000 bytes for private article IDs, URLs, titles, body text, markup and image metadata, including stars. Local and hosted test keys have separate scopes. Database overhead, shared public content (including public stars), downloaded full text and external media are outside this allowance. Monitor shared growth separately. This is a logical content limit, not a database size guarantee.
+
+A private update that exceeds the limit rolls back as a batch. The worker clears conditional fetch validators, reports the limit to the reader and retries on schedule. Normal cleanup still runs. On refresh, unstarred private articles expire after 60 days or after 14 days if read and unchanged. Shared public articles expire on refresh after 60 days unless starred. Inactive sources can retain data beyond these windows. Both readers fetch the newest 100 entries per feed plus older stars. Web backup covers this window and can contain sensitive article or media links. It omits private subscription addresses and credentials.
+
+Before migrations, retain a provider recovery point and a separately encrypted copy of all applicable key versions. Restore into an isolated database with scheduling and billing disabled. Check the schema, grants, tenant isolation, counts, stars and decryption using the matching keyring. Never print private URLs. Test collection only with a synthetic feed. Compare the restored state to the recovery point before redirecting traffic. A key backup bound to a developer's Windows account is insufficient for production.
 
 ## Runtime and billing
 
@@ -51,4 +82,4 @@ Vercel Cron calls `/api/cron/collect` each minute in production. Set a random `C
 - Run `node tests/check-secrets.js --history`, both production npm audits, root `npm test`, `npm --prefix pro test`, `npm --prefix pro run vercel-build` and `npm --prefix pro run test:smoke`. The smoke test disables Clerk and only checks public pages and rejected anonymous requests. Pattern scans cannot prove that a repository contains no credentials. Enable GitHub push protection and review the staged diff.
 - Have an independent reviewer exercise two separate accounts, device approval, session revocation, offline sync and replay, account switching, private feed encryption and deletion, feed ordering and large libraries against staging. Confirm a real scheduled run and playback of an authorized test podcast. Check that old token-bearing URLs are rotated and removed from shared data before importing any existing database.
 - Test checkout, cancellation, renewal, price changes and replayed Stripe events using test prices. Check provider logs for accidental private data. Confirm backups and restore behavior.
-- Keep general paid rollout gated on those tests, storage limits and retention. The proposed 250 MB per-account limit is not enforced. Stars survive collector cleanup, but the current library returns only the latest 100 entries per feed and is not a complete archive.
+- Before paid rollout, confirm storage behavior in both readers and review shared catalog growth, inactive source cleanup, account deletion and export. Signing out and canceling billing do not erase an account. Define the recovery window and verify the deletion process before accepting payments.

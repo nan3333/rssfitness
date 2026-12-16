@@ -452,6 +452,7 @@ export function Settings({
   extras,
   organize,
 }) {
+  const storage = feeds.find(feed => feed.pro?.storage)?.pro.storage;
   const [review, setReview] = useState(null);
   const [message, setMessage] = useState("");
   const file = useRef(null);
@@ -519,6 +520,15 @@ export function Settings({
         device. Images load automatically by default. Image hosts can see your
         IP address.
       </p>
+      {storage && (
+        <>
+          <h3>Private feed storage</h3>
+          <p>{(storage.used / 1e6).toFixed(1)} of {storage.limit / 1e6} MB used. Shared public articles don’t count toward this limit.</p>
+          {feeds.some(feed => feed.pro?.storageBlocked) && (
+            <p role="status">Some updates didn’t fit. Pro will retry after cleanup. Remove a private feed to free space sooner. Removing a feed also deletes its stars.</p>
+          )}
+        </>
+      )}
       {extras?.storage}
       <h3>Subscriptions</h3>
       <Organize feeds={feeds} organize={organize} />

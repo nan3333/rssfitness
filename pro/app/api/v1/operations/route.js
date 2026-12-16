@@ -1,3 +1,4 @@
+import { lockStorage } from "../../../../lib/server/storage.js";
 import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
 import { HttpError, requireDeviceAccount } from "../../../../lib/server/auth.js";
 import { transaction } from "../../../../lib/server/db.js";
@@ -20,6 +21,7 @@ export async function POST(request) {
       return json({ error: "INVALID_OPERATIONS" }, 400);
 
     const result = await transaction(async (client) => {
+      if (body.operations.some(op => op.feedKind === "private")) await lockStorage(client, identity.accountId);
       const device = await client.query(
         "SELECT last_device_sequence FROM devices WHERE account_id = $1 AND id = $2 FOR UPDATE",
         [identity.accountId, identity.deviceId],

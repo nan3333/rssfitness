@@ -19,7 +19,13 @@ export function normalizeLibrary(library, accountId) {
     folder: folders.get(source.folder_id) || "",
     folderId: source.folder_id,
     sidebarIndex: ranks.get(source.feed_id),
-    pro: { accountId, feedId: source.feed_id, kind: source.kind },
+    pro: {
+      accountId,
+      feedId: source.feed_id,
+      kind: source.kind,
+      storage: source.kind === "private" ? library.storage : undefined,
+      storageBlocked: !!source.storage_blocked,
+    },
     items: source.items.map((item) => ({
       ...item,
       date: proDate(item),

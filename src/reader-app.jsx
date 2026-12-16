@@ -455,6 +455,10 @@ export function ReaderApp({ host, account, notice, extras }) {
               </button>
             </div>
             <div id="warning" role="status">
+              {feeds.some(f => f.pro?.storageBlocked &&
+                (active ? f === active : scope === "all" || scope === "g:" + f.folder)) && (
+                <p>Some private feed updates didn’t fit. Check private feed storage in Settings. Pro will retry automatically.</p>
+              )}
               {active?.error ? (
                 <>
                   {active.error}{" "}

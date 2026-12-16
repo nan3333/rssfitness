@@ -1,3 +1,4 @@
+import { lockStorage, privateLimit, privateUsage } from "../../../../../lib/server/storage.js";
 import { randomUUID } from "node:crypto";
 import { requireAccount } from "../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../lib/server/db.js";
@@ -31,6 +32,7 @@ export async function POST(request) {
     const result = await transaction(async (client) => {
       await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
       if (migrate) {
+        await lockStorage(client, accountId);
         // Remove only this membership. Roll back if any private write fails.
         const removed = await client.query(
           `UPDATE public_feed_memberships m SET removed_at=now()
@@ -85,10 +87,14 @@ export async function POST(request) {
           `INSERT INTO private_entries(account_id,feed_id,item_id,link,title,published_at,first_seen_at,body,markup,images)
            SELECT $1,$2,item_id,link,title,published_at,first_seen_at,body,markup,images FROM public_entries WHERE feed_id=$3`,
           [accountId,feedId,migrate]);
+        if (await privateUsage(client, accountId) > privateLimit) throw Error("STORAGE_LIMIT");
         await client.query(
           `INSERT INTO private_entry_state(account_id,feed_id,item_id,is_read,is_starred)
            SELECT account_id,$2,item_id,is_read,is_starred FROM public_entry_state WHERE account_id=$1 AND feed_id=$3
-           ON CONFLICT DO NOTHING`, [accountId,feedId,migrate]);
+           ON CONFLICT (account_id,feed_id,item_id) DO UPDATE SET
+             is_starred=private_entry_state.is_starred OR EXCLUDED.is_starred,
+             is_read=private_entry_state.is_read AND EXCLUDED.is_read`, [accountId,feedId,migrate]);
+        await client.query("DELETE FROM public_entry_state WHERE account_id=$1 AND feed_id=$2", [accountId,migrate]);
         await client.query(
           `UPDATE account_settings SET settings=jsonb_set(settings,'{sidebarOrder}',
             replace((settings->'sidebarOrder')::text,$2,$3)::jsonb)
@@ -98,6 +104,8 @@ export async function POST(request) {
     }, { accountId });
     return json(result, 201);
   } catch (error) {
+    if (error?.message === "STORAGE_LIMIT")
+      return json({ error: "Moving this feed would exceed your 250 MB private feed limit. The original subscription is unchanged." }, 409);
     if (["INVALID_FEED_AUTH", "INVALID_FEED_URL", "HTTPS_FEED_REQUIRED"].includes(error?.message))
       return json({ error: error.message }, 400);
     if (error?.message === "SUBSCRIPTION_CHANGED" || error?.message === "FEED_LIMIT_REACHED" || error?.message === "PRIVATE_FEED_LIMIT_REACHED")

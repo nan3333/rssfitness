@@ -81,6 +81,7 @@ export default async function ProPage() {
               <li>Sync across extensions and the web</li>
               <li>Background checks {interval}</li>
               <li><strong>100 active feeds</strong> in total, including up to 25 private feeds</li>
+              <li>250 MB for private feed articles, including stars</li>
             </ul>
             {configured
               ? <PlanChoices />

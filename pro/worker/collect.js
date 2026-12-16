@@ -1,3 +1,4 @@
+import { storePrivateBatch } from "./private-storage.js";
 import { workerTransaction } from "../lib/server/db.js";
 import { decryptPrivateValues, privateFeedFilter, feedScope } from "../lib/server/private-secrets.js";
 import { fetchAndParseFeed } from "../lib/server/safe-feed-fetch.js";
@@ -116,40 +117,20 @@ async function collectPrivate(job) {
     });
     stage = "store";
     await workerTransaction(async (client) => {
-      if (!data.notModified)
-        await saveEntries(client, job.account_id, job.feed_id, data.items || [], true);
+      const stored = await storePrivateBatch(client, job.account_id, job.feed_id,
+        data.notModified ? [] : data.items || []);
       await client.query(
-        `UPDATE private_feeds SET etag = COALESCE($3, etag),
-          last_modified = COALESCE($4, last_modified), checked_at = now(),
-          next_check_at = now() + make_interval(mins => $5), failures = 0, last_error_code = NULL
+        `UPDATE private_feeds SET etag = CASE WHEN $6 THEN COALESCE($3, etag) END,
+          last_modified = CASE WHEN $6 THEN COALESCE($4, last_modified) END, checked_at = now(),
+          next_check_at = now() + make_interval(mins => $5), failures = 0,
+          last_error_code = CASE WHEN NOT $6 THEN 'STORAGE_LIMIT' END
          WHERE account_id = $1 AND id = $2`,
-        [job.account_id, job.feed_id, data.etag || null, data.lastModified || null,refreshMinutes()],
+        [job.account_id, job.feed_id, data.etag || null, data.lastModified || null,refreshMinutes(),stored],
       );
       await client.query(
         `UPDATE private_feed_jobs SET available_at = now() + make_interval(mins => $3), attempts = 0,
           lease_until = NULL WHERE account_id = $1 AND feed_id = $2`,
         [job.account_id, job.feed_id,refreshMinutes()],
-      );
-      await client.query(
-        `DELETE FROM private_entries e WHERE e.account_id = $1 AND e.feed_id = $2
-         AND (
-           e.first_seen_at < now() - interval '60 days' OR
-           (e.first_seen_at < now() - interval '14 days' AND EXISTS (
-             SELECT 1 FROM private_entry_state s WHERE s.account_id=e.account_id
-               AND s.feed_id=e.feed_id AND s.item_id=e.item_id AND s.is_read
-               AND s.updated_at < now() - interval '14 days'
-           ))
-         )
-         AND NOT EXISTS (SELECT 1 FROM private_entry_state s
-           WHERE s.account_id = e.account_id AND s.feed_id = e.feed_id
-             AND s.item_id = e.item_id AND s.is_starred)`,
-        [job.account_id, job.feed_id],
-      );
-      await client.query(
-        `DELETE FROM private_entry_state s WHERE s.account_id = $1 AND s.feed_id = $2
-         AND NOT EXISTS (SELECT 1 FROM private_entries e WHERE e.account_id = s.account_id
-           AND e.feed_id = s.feed_id AND e.item_id = s.item_id)`,
-        [job.account_id, job.feed_id],
       );
     }, { accountId: job.account_id });
   } catch (error) {

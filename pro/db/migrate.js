@@ -39,11 +39,9 @@ export async function migrate(
         throw Error("Applied migration changed or missing");
     if (baseline) {
       if (done.size) throw Error("Database already tracked");
-      const result = await db.query(`SELECT count(*)::int AS count FROM pg_class
-        WHERE relnamespace='public'::regnamespace AND relrowsecurity AND relforcerowsecurity
-          AND relname IN ('accounts','identity_links','private_feeds','device_access_tokens','public_feed_memberships','account_settings')`);
-      if (result.rows[0].count !== 6)
-        throw Error("Existing schema not recognized");
+      const { legacyDrift } = await import("./legacy.js");
+      const differences = await legacyDrift(db, steps[0].sql);
+      if (differences.length) throw Error("Legacy schema differs from 0001. Review before baselining.");
     }
     for (const step of steps) {
       if (done.has(step.name)) continue;

@@ -70,7 +70,27 @@
         future checks for that subscription, but browser permissions may remain
         until revoked in extension settings.
       </p>
-      <h2>Retention and removal</h2>
+      <h2>Pro storage and removal</h2>
+      <p>
+        Pro shares public articles across subscriptions. When a feed refreshes,
+        cleanup can remove public articles older than 60 days unless someone
+        has starred them. For private feeds, cleanup can remove unstarred
+        articles after 60 days, or after 14 days if read and unchanged.
+        Private feed articles, including stars, share a 250 MB allowance per
+        account. If an update would exceed it, Pro keeps your existing articles
+        subject to normal cleanup and retries the update later.
+      </p>
+      <p>
+        Pro syncs the newest 100 collected articles per subscription plus
+        older starred articles. The web reader’s backup includes those synced
+        articles. It omits private feed addresses and login credentials, but
+        articles and media links can still be sensitive. Unsubscribing removes
+        your reading state and stars for that feed. Removing a private feed
+        also deletes its stored articles and encrypted connection details
+        from the active library. Signing out or canceling billing does not
+        delete your Pro account.
+      </p>
+      <h2>Local retention and removal</h2>
       <p>
         By default, cleanup keeps read entries for 14 days, unread entries for
         60 days and extracted text for seven days. Storage and feed limits may

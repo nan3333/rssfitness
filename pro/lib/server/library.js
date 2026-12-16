@@ -1,3 +1,4 @@
+import { privateLimit, privateUsage } from "./storage.js";
 import { privateFeedFilter } from "./private-secrets.js";
 // Keep responses under the platform limit, even for libraries with rich markup.
 // The cursor is a sort position only. Every page checks current memberships.
@@ -12,15 +13,17 @@ export async function libraryPage(client, accountId, cursor) {
     page.feeds = (
       await client.query(
         `
-      SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,f.normalized_url AS source_url
+      SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,f.normalized_url AS source_url,false AS storage_blocked
         FROM public_feed_memberships m JOIN public_feeds f ON f.id=m.feed_id
         WHERE m.account_id=$1 AND m.removed_at IS NULL
       UNION ALL
-      SELECT 'private',id,display_title,folder_id,display_title,NULL
+      SELECT 'private',id,display_title,folder_id,display_title,NULL,last_error_code = 'STORAGE_LIMIT'
         FROM private_feeds WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}`,
         [accountId],
       )
     ).rows;
+    if (page.feeds.some(f => f.kind === "private"))
+      page.storage = { used: await privateUsage(client, accountId), limit: privateLimit };
     page.folders = (
       await client.query(
         "SELECT id,name,sort_order FROM folders WHERE account_id=$1 ORDER BY sort_order,name",
@@ -42,13 +45,19 @@ export async function libraryPage(client, accountId, cursor) {
       SELECT m.feed_id,e.item_id,'public' AS kind
       FROM public_feed_memberships m
       CROSS JOIN LATERAL (
-        SELECT item_id FROM public_entries WHERE feed_id=m.feed_id ORDER BY first_seen_at DESC,item_id LIMIT 100
+        (SELECT item_id FROM public_entries WHERE feed_id=m.feed_id ORDER BY first_seen_at DESC,item_id LIMIT 100)
+        UNION
+        SELECT s.item_id FROM public_entry_state s JOIN public_entries a USING(feed_id,item_id)
+        WHERE s.account_id=$1 AND s.feed_id=m.feed_id AND s.is_starred
       ) e WHERE m.account_id=$1 AND m.removed_at IS NULL AND (m.feed_id,e.item_id)>($2::uuid,$3::text)
       UNION ALL
       SELECT p.id,e.item_id,'private'
       FROM private_feeds p
       CROSS JOIN LATERAL (
-        SELECT item_id FROM private_entries WHERE account_id=$1 AND feed_id=p.id ORDER BY first_seen_at DESC,item_id LIMIT 100
+        (SELECT item_id FROM private_entries WHERE account_id=$1 AND feed_id=p.id ORDER BY first_seen_at DESC,item_id LIMIT 100)
+        UNION
+        SELECT s.item_id FROM private_entry_state s JOIN private_entries a USING(account_id,feed_id,item_id)
+        WHERE s.account_id=$1 AND s.feed_id=p.id AND s.is_starred
       ) e WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()} AND (p.id,e.item_id)>($2::uuid,$3::text)
       ORDER BY feed_id,item_id LIMIT 501
     )
