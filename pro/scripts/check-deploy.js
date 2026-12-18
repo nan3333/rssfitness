@@ -9,6 +9,7 @@ for (const k of [
   "CLERK_SECRET_KEY",
   "DATABASE_URL",
   "DATABASE_URL_WORKER",
+  "RSS_NEON_PROJECT_ID",
   "FEED_KEYRING",
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
@@ -21,8 +22,9 @@ try {
 } catch {
   issues.push("Invalid FEED_KEYRING or environment");
 }
-if (env.LOCAL_FEED_KEY || env.MIGRATION_DATABASE_URL)
-  issues.push("Remove development or owner credentials from runtime");
+if (env.LOCAL_FEED_KEY || env.MIGRATION_DATABASE_URL || env.NEON_API_KEY ||
+    env.VERCEL_TOKEN || env.VERCEL_APP_TOKEN || env.VERCEL_JOBS_TOKEN)
+  issues.push("Remove development, provider or owner credentials from runtime");
 if (env.CRON_SECRET?.length < 32) issues.push("Use a longer CRON_SECRET");
 if (env.STRIPE_PORTAL_CONFIGURATION && !/^bpc_[a-zA-Z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION.trim()))
   issues.push("Invalid Stripe portal configuration ID");

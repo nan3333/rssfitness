@@ -37,7 +37,18 @@ See [Vercel domain configuration](https://vercel.com/docs/domains/working-with-d
 
 ## Staging automation
 
-Push reviewed changes to `codex/staging`. The validation workflow builds the app and extension packages, runs the migration and browser tests, then deploys through the GitHub environment `pro-staging`. Restrict it to that branch. Set environment variables `VERCEL_TEAM_ID`, `STAGING_APP_ID`, `STAGING_JOBS_ID` and the environment secret `VERCEL_TOKEN`. Use a dedicated scoped deployment credential. The staging job fails if the secret is missing. It checks access, project IDs and protection settings for both projects before deploying either one. Pull requests receive no deployment credentials. No workflow here deploys the customer-facing production app.
+Push reviewed changes to `codex/staging`. The validation workflow builds the app and extension packages, runs the migration and browser tests, then deploys through the GitHub environment `pro-staging`. Restrict it to that branch. Set environment variables `VERCEL_TEAM_ID`, `STAGING_APP_ID`, `STAGING_JOBS_ID` and `RSS_NEON_PROJECT_ID`. Pull requests receive no deployment credentials. No workflow here deploys the customer-facing production app.
+
+Create two expiring [Vercel project tokens](https://vercel.com/docs/accounts/access-tokens) and save them as GitHub environment secrets in `pro-staging`. Expand the team and choose one project per token.
+
+| Secret | Only permitted Vercel project |
+| --- | --- |
+| `VERCEL_APP_TOKEN` | `rssfitness` |
+| `VERCEL_JOBS_TOKEN` | `rssfitness-staging-jobs` |
+
+Before either deployment, the job checks project IDs, team and deployment protection. It also requires each credential to be denied access to the other project. A missing token, reuse, unexpected access or an inconclusive result stops both deployments. The job never falls back to `VERCEL_TOKEN`. After a successful rollout, remove the old GitHub environment secret and revoke its team token in Vercel. Both project tokens are available to this one trusted job. Limit who can push workflow changes. Each project token covers every environment within that project.
+
+For agent access, use a project-scoped [Neon read-only OAuth grant](https://github.com/neondatabase/mcp-server-neon) with secrets hidden. The local `pro/scripts/staging-status.mjs` MCP server needs no credentials. It checks anonymous responses from the two Vercel sites and lists the paired staging workflow runs. It cannot inspect private logs, deploy or modify settings. Keep account-wide management grants and deployment tokens out of the app, agent configuration and repository.
 
 The web project `rssfitness` uses a protected Vercel Preview. The separate `rssfitness-staging-jobs` project uses its own production slot for Vercel Cron with sandbox credentials only. Never attach the application repository directly to the jobs project. The source allowlist in `scripts/staging-files.js` limits its routes to the signed Stripe callback and authenticated collector. Its five-minute cron checks for eligible feeds. The refresh interval remains 60 minutes. The jobs deployment needs STAGING_JOBS=1, CRON_SECRET, DATABASE_URL_WORKER, DATABASE_URL, FEED_KEYRING, a restricted Stripe test key, test prices and its own webhook secret. The web preview needs DATABASE_URL, FEED_KEYRING, test Clerk and Stripe configuration, and PUBLIC_APP_URL. The app and jobs service must share the same test database, test prices and preview keyring. Never reuse the Stripe CLI listener secret. Use separate Stripe accounts or sandboxes for staging and production.
 
@@ -57,6 +68,7 @@ To rotate, add v2 to both processes with v1 still current, deploy, then switch c
 
 Use a dedicated PostgreSQL database with pgcrypto support. Take a snapshot first. Create two different restricted LOGIN roles through the provider, with inheritance and without ownership, admin, role creation or RLS bypass privileges. Create fresh credentials for each environment.
 
+- Set `RSS_NEON_PROJECT_ID` independently from the database URL on each hosted service and in each migration environment. For migrations also set `RSS_NEON_BRANCH_ID` to the intended destination branch ID. This pin is optional on runtime connections. Each new pooled connection checks the Neon identity and the expected restricted role. The migration CLI checks the destination before taking a lock or applying SQL. These checks catch configuration mistakes. Only provider grants limit what a leaked credential can do.
 - Put the direct TLS owner URL only in a protected release environment as `MIGRATION_DATABASE_URL`. Set `APP_LOGIN_ROLE` and `WORKER_LOGIN_ROLE` to the two login names. The runner applies role memberships when those names are provided. Without them it sets up the group roles only.
 - For GitHub Actions, configure protected environments `database-staging` and `database-production`, restricted to main with required reviewers. Set the owner URL as an environment secret and the login names as environment variables. Run **Apply Pro database migrations** from main, first for staging. The workflow is manual and never runs on pull requests.
 - Alternatively run `npm ci --prefix pro` then `node pro/db/migrate.js` from the repository root with the same release environment. The runner uses a transaction, an advisory lock and checksums. Add new numbered files under `db/migrations`. Never edit an applied migration or roles.sql.

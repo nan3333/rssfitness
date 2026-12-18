@@ -28,5 +28,7 @@ jobs:
       - run: node pro/db/migrate.js
         env:
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          RSS_NEON_PROJECT_ID: ${{ vars.RSS_NEON_PROJECT_ID }}
+          RSS_NEON_BRANCH_ID: ${{ vars.RSS_NEON_BRANCH_ID }}
           APP_LOGIN_ROLE: ${{ vars.APP_LOGIN_ROLE }}
           WORKER_LOGIN_ROLE: ${{ vars.WORKER_LOGIN_ROLE }}

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
+import { databaseGuard } from "../lib/server/database-target.js";
 
 const files = readdirSync(new URL("./migrations/", import.meta.url))
   .filter((f) => /^\d{4}_\w+\.sql$/.test(f))
@@ -85,12 +86,14 @@ if (
   const connectionString = process.env.MIGRATION_DATABASE_URL;
   if (!connectionString)
     throw Error("Set MIGRATION_DATABASE_URL for the migration job only.");
+  const checkTarget = databaseGuard(connectionString, "migration");
   const db = new pg.Client({
     connectionString,
     connectionTimeoutMillis: 10000,
   });
   try {
     await db.connect();
+    await checkTarget?.(db);
     await migrate(db, {
       appLogin: process.env.APP_LOGIN_ROLE,
       workerLogin: process.env.WORKER_LOGIN_ROLE,

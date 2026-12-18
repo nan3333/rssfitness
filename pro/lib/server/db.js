@@ -1,10 +1,11 @@
 import pg from "pg";
+import { databaseGuard } from "./database-target.js";
 
 const { Pool } = pg;
 let pool;
 let workerPool;
 
-function connectionString(name) {
+function connectionOptions(name, role) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error("DATABASE_URL_NOT_CONFIGURED");
   let parsed;
@@ -13,7 +14,7 @@ function connectionString(name) {
   if (!(["postgres:", "postgresql:"].includes(parsed.protocol)) ||
       !parsed.hostname || !parsed.username || !parsed.password || parsed.pathname === "/")
     throw new Error("DATABASE_CREDENTIALS_INVALID");
-  return value;
+  return { connectionString: value, onConnect: databaseGuard(value, role) };
 }
 
 function connectionError(error) {
@@ -39,7 +40,7 @@ export function databaseConfigured() {
 function getPool() {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_UNAVAILABLE");
   pool ??= new Pool({
-    connectionString: connectionString("DATABASE_URL"),
+    ...connectionOptions("DATABASE_URL", "app"),
     max: Number(process.env.DB_POOL_SIZE || 3),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 5_000,
@@ -75,7 +76,7 @@ export async function query(sql, values = []) {
 function getWorkerPool() {
   if (!process.env.DATABASE_URL_WORKER) throw new Error("WORKER_DATABASE_UNAVAILABLE");
   workerPool ??= new Pool({
-    connectionString: connectionString("DATABASE_URL_WORKER"),
+    ...connectionOptions("DATABASE_URL_WORKER", "worker"),
     max: Number(process.env.WORKER_POOL_SIZE || 4),
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 5_000,

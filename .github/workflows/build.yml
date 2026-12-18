@@ -62,7 +62,9 @@ jobs:
           package-manager-cache: false
       - run: node pro/scripts/deploy-staging.js
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_APP_TOKEN: ${{ secrets.VERCEL_APP_TOKEN }}
+          VERCEL_JOBS_TOKEN: ${{ secrets.VERCEL_JOBS_TOKEN }}
+          RSS_NEON_PROJECT_ID: ${{ vars.RSS_NEON_PROJECT_ID }}
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}
           STAGING_JOBS_ID: ${{ vars.STAGING_JOBS_ID }}

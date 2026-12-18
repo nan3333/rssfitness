@@ -30,3 +30,5 @@ site/browsers/
 .npmrc
 /pro/public/landing/
 *.dpapi
+# Local OAuth server configuration is specific to the trusted checkout.
+/.codex/config.toml
