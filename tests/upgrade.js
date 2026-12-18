@@ -106,9 +106,15 @@ for (const build of ["0.1.0", version]) {
     );
     await p.click(".row");
     await p.getByText("Saved full story", { exact: true }).waitFor();
-    await p.click(".extract");
+    if (build === "0.1.0") {
+      await p.click(".extract");
+      await p.click("#settings");
+    } else {
+      assert.equal(await p.locator(".extract").count(), 0);
+      await p.click("#settings");
+      await p.selectOption("#defaultreading", "ask");
+    }
     await p.getByText("Saved excerpt", { exact: true }).waitFor();
-    await p.click("#settings");
     const download = p.waitForEvent("download");
     await p.click("#backup");
     const data = fs.readFileSync(await (await download).path(), "utf8");

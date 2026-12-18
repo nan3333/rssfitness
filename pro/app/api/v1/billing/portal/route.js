@@ -14,6 +14,7 @@ export async function POST() {
     if (!customerId) return json({ error: "BILLING_CUSTOMER_NOT_FOUND" }, 404);
     const portal = await stripeClient().billingPortal.sessions.create({
       customer: customerId,
+      configuration: process.env.STRIPE_PORTAL_CONFIGURATION?.trim() || undefined,
       return_url: `${appUrl()}/pro/account`,
     });
     return json({ url: portal.url });

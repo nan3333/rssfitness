@@ -10,6 +10,8 @@ export function stagingFiles(jobs) {
   const dirs = ["pro/lib", "pro/worker", "packages/reader-core"];
   if (!jobs) {
     paths.push("build.js", "pro/public/icon.png", "pro/next.config.mjs", "pro/proxy.js",
+      "pro/public/samples/blue-hour.svg", "pro/public/samples/last-train.mp3",
+      "pro/public/samples/wave.mp4", "pro/public/samples/wave.webm",
       "pro/scripts/stage-site.js", "site/index.html", "site/privacy.html", "site/demo.js",
       "site/theme.js", "site/style.css", "src/reader.css");
     dirs.push("pro/app", "src");
@@ -25,7 +27,7 @@ export function stagingFiles(jobs) {
   const files = [...new Set(paths)].map(file => {
     if (path.resolve(file) !== fs.realpathSync(file) || file.includes(".env"))
       throw Error("Unexpected staging source");
-    const encoding = file.endsWith(".png") ? "base64" : "utf-8";
+    const encoding = /\.(png|mp3|mp4|webm)$/.test(file) ? "base64" : "utf-8";
     return { file, encoding, data: fs.readFileSync(file, encoding) };
   });
   const config = JSON.parse(fs.readFileSync("pro/vercel.json", "utf8"));

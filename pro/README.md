@@ -4,6 +4,8 @@ This is the public-source Pro web app, API and feed worker. See the [deployment 
 
 The free extension and Pro use one extension. Signed-out users continue on IndexedDB; signing in opts that same installation into its account's Neon library. Neon stores Pro article data and reading state as well as feed instructions. Every account is for one person. Public feed entries may be shared in the catalog, with each person's memberships and state isolated. Publisher-provided private RSS (for example a paid creator feed) is encrypted and account-isolated; private/local-network feeds are not supported. The extension asks the user to review each local feed before transfer and keeps an account-keyed cache and offline outbox.
 
+The public `/demo` route runs the shared reader with a fixed, fictional library. The illustration, music and silent animation in `public/samples` are original demo assets. No account or publisher requests are needed.
+
 ## Local setup
 
 1. Create a disposable Neon database and two restricted login roles. Follow [database setup](DEPLOY.md#database-setup) to apply schema and grants with the migration runner.
@@ -18,7 +20,7 @@ For development at `http://localhost:3000`, run `npm run build:local` from the r
 
 For another deployment, set `PRO_ORIGIN` before running `npm run build`. The default build points at `https://rss.fitness`. `PRO_ORIGIN` is public endpoint configuration, never a secret.
 
-Public feeds are shared catalog content; memberships and reading state are account-scoped. Private RSS rows, content, jobs and encrypted source secrets are keyed by account. The worker must process private jobs under the job's account context. The app and worker use distinct database roles. The service enforces 100 total active feed memberships per account and at most 25 private feeds; collection defaults to hourly and fetch responses are limited to 5 MB.
+Public feeds are shared catalog content; memberships and reading state are account-scoped. Private RSS rows, content, jobs and encrypted source secrets are keyed by account. The worker must process private jobs under the job's account context. The app and worker use distinct database roles. Pro allows 100 active feeds and Pro Plus allows 500 for personal use. Both include up to 25 private feeds within that total. A downgrade preserves existing subscriptions and blocks additions until the account has room. Collection defaults to hourly and fetch responses are limited to 5 MB.
 
 The Pro surface is disabled until provider settings are configured. Checkout trusts only server-selected monthly/yearly Stripe price IDs. Entitlements change only from verified subscription webhooks after retrieving current Stripe subscription state. The collector enforces a 250 MB private article limit per account. See [storage and recovery](DEPLOY.md#storage-and-recovery) for quota and backup behavior. Search/history, complete cloud restore and offline downloads also remain release work. Never enable production credentials until account isolation, webhook ordering, private URL secrecy, safe fetching and the user's focused running-system journeys are independently examined.
 

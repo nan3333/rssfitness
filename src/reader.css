@@ -586,15 +586,25 @@ footer {
   margin: 12px 0 18px;
   grid-template-columns: minmax(0, 1fr);
 }
-.storyMedia :is(audio, video) {
+.storyMedia :is(audio, video, iframe) {
   width: 100%;
   min-width: 0;
 }
-.storyMedia video {
+.storyMedia :is(video, iframe) {
   aspect-ratio: 16 / 9;
   max-height: 65vh;
   background: #111;
   border-radius: 8px;
+}
+.storyMedia iframe {
+  border: 0;
+  min-height: 200px;
+}
+.storyMedia a {
+  justify-self: start;
+}
+.storyText:empty {
+  display: none;
 }
 .storyText {
   font:

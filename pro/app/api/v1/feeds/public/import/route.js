@@ -1,3 +1,6 @@
+import { feedCapacity } from "../../../../../../lib/server/membership.js";
+import { scheduleCollection } from "../../../../../../lib/server/collection.js";
+import { tiers } from "../../../../../../lib/plans.js";
 import { needsPrivacy } from "../../../../../../../packages/reader-core/privacy.js";
 import { requireAccount } from "../../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../../lib/server/db.js";
@@ -18,7 +21,7 @@ export async function POST(request) {
   try {
     const { accountId } = await requireAccount(request, { entitlement: true });
     const body = await readJson(request, 1_000_000);
-    if (!Array.isArray(body?.feeds) || body.feeds.length < 1 || body.feeds.length > 100)
+    if (!Array.isArray(body?.feeds) || body.feeds.length < 1 || body.feeds.length > tiers.plus.feedLimit)
       return json({ error: "INVALID_FEED_SELECTION" }, 400);
     const feeds = body.feeds.map((feed) => {
       if (feed?.publicConfirmed !== true || typeof feed.url !== "string" || feed.url.length > 4096 ||
@@ -35,22 +38,16 @@ export async function POST(request) {
 
     const imported = await transaction(async (client) => {
       await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
-      const count = await client.query(
-        `SELECT (SELECT count(*) FROM public_feed_memberships WHERE account_id = $1 AND removed_at IS NULL) +
-                (SELECT count(*) FROM private_feeds WHERE account_id = $1 AND removed_at IS NULL) AS total`,
-        [accountId],
-      );
-      const current = Number(count.rows[0].total);
+      const { remaining } = await feedCapacity(client, accountId);
       const result = [];
       let addedCount = 0;
       for (const feed of feeds) {
         const catalog = await client.query(
-          `INSERT INTO public_feeds (normalized_url, title)
-           VALUES ($1, $2)
-           ON CONFLICT (normalized_url) DO UPDATE SET
-             title = CASE WHEN public_feeds.title = '' THEN EXCLUDED.title ELSE public_feeds.title END
+          `INSERT INTO public_feeds (normalized_url)
+           VALUES ($1)
+           ON CONFLICT (normalized_url) DO UPDATE SET normalized_url = EXCLUDED.normalized_url
            RETURNING id`,
-          [feed.url, feed.title],
+          [feed.url],
         );
         const feedId = catalog.rows[0].id;
         const membership = await client.query(
@@ -60,7 +57,7 @@ export async function POST(request) {
         );
         const isActive = membership.rows[0] && !membership.rows[0].removed_at;
         if (!isActive) {
-          if (current + addedCount >= 100) throw new Error("FEED_LIMIT_REACHED");
+          if (addedCount >= remaining) throw new Error("FEED_LIMIT_REACHED");
           addedCount++;
         }
         let folderId = null;
@@ -75,7 +72,10 @@ export async function POST(request) {
         await client.query(
           `INSERT INTO public_feed_memberships (account_id, feed_id, folder_id, display_title)
            VALUES ($1, $2, $3, $4)
-           ON CONFLICT (account_id, feed_id) DO UPDATE SET removed_at = NULL`,
+           ON CONFLICT (account_id, feed_id) DO UPDATE SET removed_at = NULL,
+             display_title = CASE WHEN public_feed_memberships.removed_at IS NOT NULL
+               OR public_feed_memberships.display_title = '' THEN EXCLUDED.display_title
+               ELSE public_feed_memberships.display_title END`,
           [accountId, feedId, folderId, feed.title],
         );
         await client.query(
@@ -97,6 +97,7 @@ export async function POST(request) {
       }
       return result;
     }, { accountId });
+    scheduleCollection(accountId, imported.map(feed => feed.feedId));
     return json({ feeds: imported }, 201);
   } catch (error) {
     if (error?.message === "PRIVATE_FEED_REQUIRED")

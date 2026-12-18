@@ -1,0 +1,135 @@
+// After the Pro build, run npm --prefix pro run test:smoke -- --demo.
+import assert from "node:assert/strict";
+import { chromium, firefox } from "playwright";
+
+export async function checkDemo(origin) {
+  for (const engine of [chromium, firefox]) {
+    const browser = await engine.launch();
+    try {
+      for (const width of [390, 1280]) {
+        const page = await browser.newPage({
+          viewport: { width, height: 850 },
+        });
+        page.setDefaultTimeout(7000);
+        const errors = [];
+        const external = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("request", (request) => {
+          const url = new URL(request.url());
+          if (url.origin !== origin || url.pathname.startsWith("/api/"))
+            external.push(url.pathname);
+        });
+        const screenshot = async (name) => {
+          if (engine === chromium)
+            await page.screenshot({
+              path: "../test-output/" + name + width + ".png",
+              fullPage: true,
+            });
+        };
+        for (const path of ["/", "/pro"]) {
+          await page.goto(origin + path);
+          await page.locator("sample-inbox .story").first().waitFor();
+          assert.equal(await page.locator("sample-inbox .story").count(), 6);
+          assert.equal(await page.locator('#demo a[href="/demo"]').count(), 1);
+          assert.ok(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          );
+          if (path === "/pro") {
+            await screenshot("pro-landing");
+            assert.match(
+              await page.locator("#pricing").innerText(),
+              /Pro Plus[\s\S]+5\.99[\s\S]+59\.99[\s\S]+500 active feeds for personal use/,
+            );
+          }
+          await page.locator("sample-inbox .story").first().click();
+          await page.locator(".sampleBody").waitFor();
+        }
+        await page.evaluate(() => {
+          localStorage.filter = "unread";
+          localStorage.collapsed = '["Outdoors"]';
+          localStorage.photos = "never";
+        });
+        await page.click('#demo a[href="/demo"]');
+        await page.waitForURL(origin + "/demo");
+        await page.waitForFunction(
+          () => document.querySelector(".storyText img")?.naturalWidth > 0,
+        );
+        assert.ok(
+          await page
+            .locator(".demoLinks")
+            .evaluate(
+              (links) =>
+                links.offsetHeight < 32 &&
+                links.getBoundingClientRect().right <= innerWidth,
+            ),
+        );
+        await screenshot("reader-demo");
+        assert.equal(await page.locator("article").count(), 12);
+        assert.equal(
+          await page
+            .locator(
+              '#add,#refresh,#settings,#mark,#transfer,#edit,[draggable="true"],dialog,.body button',
+            )
+            .count(),
+          0,
+        );
+        const state = () =>
+          page
+            .locator("article")
+            .evaluateAll((rows) =>
+              rows.map((row) => [
+                row.classList.contains("read"),
+                row.querySelector(".star").getAttribute("aria-pressed"),
+              ]),
+            );
+        const initial = await state();
+        for (const [title, kind] of [
+          ["Audio ·", "audio"],
+          ["Video ·", "video"],
+        ]) {
+          await page.locator(".row").filter({ hasText: title }).click();
+          await page.keyboard.press("s");
+          await page.keyboard.press("m");
+          await page.locator(kind).evaluate((player) => {
+            player.muted = true;
+            return player.play();
+          });
+          await page.waitForFunction(
+            (tag) => document.querySelector(tag)?.currentTime > 0.1,
+            kind,
+          );
+        }
+        assert.deepEqual(await state(), initial);
+        await page.click("#filter");
+        assert.equal(await page.locator("article").count(), 7);
+        await page.click("#filter");
+        if (width < 760) await page.click("#menu");
+        await page.getByRole("button", { name: "Collapse Outdoors" }).click();
+        await page
+          .locator("#sidebar button")
+          .filter({ hasText: "Starred" })
+          .click();
+        assert.equal(await page.locator("article").count(), 3);
+        assert.deepEqual(
+          await page.evaluate(() => [
+            localStorage.filter,
+            localStorage.collapsed,
+          ]),
+          ["unread", '["Outdoors"]'],
+        );
+        assert.deepEqual(external, []);
+        assert.deepEqual(errors, []);
+        console.log(
+          engine.name(),
+          width,
+          "landing previews, read-only navigation and media playback passed",
+        );
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+}

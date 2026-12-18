@@ -1,4 +1,5 @@
 import { claimPrivateJobs } from "../worker/collect.js";
+import { feedCapacity } from "../lib/server/membership.js";
 import { libraryPage } from "../lib/server/library.js";
 import { readLibrary } from "../../src/library.js";
 import { saveEntries } from "../worker/entries.js";
@@ -88,6 +89,27 @@ test("fresh database, repeat run, tenant separation, worker grants and migration
     "INSERT INTO public_feed_memberships(account_id,feed_id) VALUES ($1,$2)",
     [id, publicId],
   );
+  // Two private feeds (including the other key scope) and one public feed.
+  assert.deepEqual(await feedCapacity(db, id), { remaining: 97, privateCount: 2 });
+  await db.query(
+    "INSERT INTO billing_subscriptions(stripe_subscription_id,account_id,status,current_period_end,tier) VALUES ('s1',$1,'active',now()+interval '1 day','plus')",
+    [id],
+  );
+  assert.equal((await feedCapacity(db, id)).remaining, 497);
+  await db.exec("BEGIN");
+  await db.query(
+    `WITH added AS (
+       INSERT INTO public_feeds(normalized_url)
+       SELECT 'https://example.test/' || n FROM generate_series(1,497) n RETURNING id
+     )
+     INSERT INTO public_feed_memberships(account_id,feed_id) SELECT $1,id FROM added`, [id],
+  );
+  assert.equal((await feedCapacity(db, id)).remaining, 0);
+  await db.exec("ROLLBACK");
+  await db.exec("UPDATE billing_subscriptions SET current_period_end=now()-interval '1 day'");
+  assert.equal((await feedCapacity(db, id)).remaining, 97);
+  await db.exec("UPDATE billing_subscriptions SET status='canceled', current_period_end=now()+interval '1 day'");
+  assert.equal((await feedCapacity(db, id)).remaining, 97);
   let pages = 0;
   const library = await readLibrary(async (cursor) => {
     pages++;

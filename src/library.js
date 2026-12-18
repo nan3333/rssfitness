@@ -24,6 +24,7 @@ export async function readLibrary(fetchPage) {
   return {
     accountId: first.accountId,
     folders: first.folders,
+    feedLimit: first.feedLimit,
     storage: first.storage,
     sidebarOrder: first.sidebarOrder,
     feeds: [...feeds.values()],

@@ -24,6 +24,7 @@ function ImportDialog({
   single,
   name,
   accountId,
+  feedLimit,
   existingCount,
   existingPrivate,
   imported,
@@ -52,8 +53,8 @@ function ImportDialog({
   const privateCount = selected.filter((row) => row.kind === "private").length;
   // Match the Pro import endpoints so a large selection doesn't stop halfway.
   const limit =
-    count + existingCount > 100
-      ? `Pro supports 100 feeds. Select up to ${100 - existingCount} to import.`
+    count + existingCount > feedLimit
+      ? `Your plan supports ${feedLimit} feeds. Select up to ${Math.max(0, feedLimit - existingCount)} to import.`
       : privateCount + existingPrivate > 25
         ? `Pro supports 25 private feeds. Select up to ${25 - existingPrivate} private feeds to import.`
         : "";
@@ -99,7 +100,7 @@ function ImportDialog({
       const message =
         {
           FEED_LIMIT_REACHED:
-            "Your account has room for 100 feeds. Select fewer feeds.",
+            "Your account has reached its feed limit. Select fewer feeds.",
           PRIVATE_FEED_LIMIT_REACHED:
             "Your account has room for 25 private feeds. Select fewer private feeds.",
           PRO_ENTITLEMENT_REQUIRED:

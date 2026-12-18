@@ -1,4 +1,5 @@
 import { privateFeedFilter } from "../../../../../lib/server/private-secrets.js";
+import { scheduleCollection } from "../../../../../lib/server/collection.js";
 import { requireClerkAccount } from "../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../lib/server/db.js";
 import { errorResponse, json } from "../../../../../lib/server/http.js";
@@ -16,16 +17,20 @@ export async function POST() {
         `INSERT INTO public_feed_jobs (feed_id, available_at, lease_until)
          SELECT feed_id, now(), NULL FROM public_feed_memberships
          WHERE account_id=$1 AND removed_at IS NULL
-         ON CONFLICT (feed_id) DO UPDATE SET available_at=now() WHERE public_feed_jobs.lease_until IS NULL AND public_feed_jobs.available_at > now()
+         ON CONFLICT (feed_id) DO UPDATE SET available_at=LEAST(public_feed_jobs.available_at, now())
+         WHERE public_feed_jobs.lease_until IS NULL OR public_feed_jobs.lease_until < now()
          RETURNING feed_id`, [accountId]);
       const privateFeeds = await client.query(
         `INSERT INTO private_feed_jobs (account_id, feed_id, available_at, lease_until)
          SELECT account_id, id, now(), NULL FROM private_feeds
          WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}
-         ON CONFLICT (account_id, feed_id) DO UPDATE SET available_at=now() WHERE private_feed_jobs.lease_until IS NULL AND private_feed_jobs.available_at > now()
+         ON CONFLICT (account_id, feed_id) DO UPDATE SET available_at=LEAST(private_feed_jobs.available_at, now())
+         WHERE private_feed_jobs.lease_until IS NULL OR private_feed_jobs.lease_until < now()
          RETURNING feed_id`, [accountId]);
-      return { queued: publicFeeds.rowCount + privateFeeds.rowCount };
+      return [...publicFeeds.rows, ...privateFeeds.rows].map(row => row.feed_id);
     }, { accountId });
-    return result ? json(result) : json({error:"Refresh already requested. Try again in a minute."},429);
+    if (!result) return json({ queued: 0, alreadyRequested: true });
+    scheduleCollection(accountId, result);
+    return json({ queued: result.length });
   } catch (error) { return errorResponse(error); }
 }

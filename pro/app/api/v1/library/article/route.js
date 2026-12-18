@@ -5,7 +5,7 @@ import {
   json,
   readJson,
 } from "../../../../../lib/server/http.js";
-import { fetchPublicArticle } from "../../../../../lib/server/safe-feed-fetch.js";
+import { articleContent } from "../../../../../lib/server/safe-feed-fetch.js";
 
 export async function POST(request) {
   try {
@@ -25,12 +25,8 @@ export async function POST(request) {
     );
     const link = result.rows[0]?.link;
     if (!link) return json({ error: "ARTICLE_NOT_IN_LIBRARY" }, 404);
-    try {
-      // No database writes. The browser extracts the text and caches it locally.
-      return json(await fetchPublicArticle(link));
-    } catch {
-      return json({ error: "Could not load this publisher’s article." }, 502);
-    }
+    // No database writes. The browser extracts the text and caches it locally.
+    return json(await articleContent(link));
   } catch (error) {
     return errorResponse(error);
   }

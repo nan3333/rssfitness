@@ -1,7 +1,7 @@
 import { checkoutBranding } from "../../../../../lib/branding.js";
 import { currentUser } from "@clerk/nextjs/server";
 import {membership} from "../../../../../lib/server/membership.js";
-import { isEntitled } from "../../../../../lib/server/entitlements.js";
+import { checkoutPrice, isEntitled } from "../../../../../lib/server/entitlements.js";
 import { requireClerkAccount } from "../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../lib/server/db.js";
 import { appUrl, stripeClient } from "../../../../../lib/server/stripe.js";
@@ -11,8 +11,7 @@ export async function POST(request) {
   try {
     const { accountId, subject } = await requireClerkAccount();
     const body = await readJson(request, 2_000);
-    const priceId = body?.plan === "monthly" ? process.env.STRIPE_PRICE_MONTHLY
-      : body?.plan === "yearly" ? process.env.STRIPE_PRICE_YEARLY : null;
+    const priceId = checkoutPrice(body?.plan);
     if (!priceId) return json({ error: "BILLING_PLAN_UNAVAILABLE" }, 400);
 
     const account=await membership(accountId);
@@ -67,7 +66,7 @@ export async function POST(request) {
       success_url: `${base}/pro?checkout=complete`,
       cancel_url: `${base}/pro?checkout=cancelled`,
       allow_promotion_codes: false,
-    }, { idempotencyKey: `checkout-v2-${accountId}-${priceId}-${Math.floor(Date.now()/300000)}` });
+    }, { idempotencyKey: `checkout-v3-${accountId}-${priceId}-${Math.floor(Date.now()/300000)}` });
     return json({ url: checkout.url });
   } catch (error) { return errorResponse(error); }
 }

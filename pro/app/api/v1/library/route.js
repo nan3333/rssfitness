@@ -1,5 +1,6 @@
+import { tiers } from "../../../../lib/plans.js";
 import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
-import { libraryPage } from "../../../../lib/server/library.js";
+import { libraryFeeds, libraryPage } from "../../../../lib/server/library.js";
 import { readLibrary } from "../../../../../src/library.js";
 import { HttpError, requireAccount } from "../../../../lib/server/auth.js";
 import { transaction } from "../../../../lib/server/db.js";
@@ -7,8 +8,13 @@ import { errorResponse, json, readJson } from "../../../../lib/server/http.js";
 
 export async function GET(request) {
   try {
-    const { accountId } = await requireAccount(request, { entitlement: true });
-    const cursor = new URL(request.url).searchParams.get("cursor");
+    const { accountId, feedLimit } = await requireAccount(request, { entitlement: true });
+    const params = new URL(request.url).searchParams;
+    if (params.has("pending")) {
+      const feeds = await transaction(client => libraryFeeds(client, accountId), { accountId });
+      return json({ pending: feeds.filter(f => f.pending).map(f => f.feed_id) });
+    }
+    const cursor = params.get("cursor");
     if (
       cursor !== null &&
       cursor !== "start" &&
@@ -17,8 +23,8 @@ export async function GET(request) {
       )
     )
       return json({ error: "INVALID_CURSOR" }, 400);
-    const getPage = (position) =>
-      transaction(
+    const getPage = async (position) => {
+      const page = await transaction(
         (client) =>
           libraryPage(
             client,
@@ -27,6 +33,9 @@ export async function GET(request) {
           ),
         { accountId },
       );
+      if (position === "start") page.feedLimit = feedLimit;
+      return page;
+    };
     if (cursor !== null) return json(await getPage(cursor));
     // Legacy clients expect a complete snapshot. Never silently truncate it.
     let bytes = 0;
@@ -46,11 +55,11 @@ export async function GET(request) {
 export async function PATCH(request) {
   try {
     const { accountId } = await requireAccount(request, { entitlement: true });
-    const { layout } = (await readJson(request, 128000)) || {};
+    const { layout } = (await readJson(request, 512000)) || {};
     if (
       !Array.isArray(layout) ||
       !layout.length ||
-      layout.length > 100 ||
+      layout.length > tiers.plus.feedLimit ||
       !layout.every(
         (row) =>
           row &&

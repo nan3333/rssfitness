@@ -19,6 +19,23 @@ const name = (n) => n.name?.toLowerCase().split(":").pop();
 const children = (n, key) => n?.children?.filter((x) => name(x) === key) || [];
 const first = (n, ...keys) => keys.map((k) => children(n, k)[0]).find(Boolean);
 const value = (n) => (n ? dom.textContent(n).trim() : "");
+// Only the video identifier crosses into the embedded player. Never use a
+// feed's iframe, host, query parameters or player URL as an embed source.
+export function youtubeVideoId(link) {
+  if (!link) return "";
+  let u;
+  try { u = new URL(link); } catch { return ""; }
+  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.port) return "";
+  let id;
+  if (u.hostname === "youtu.be") {
+    id = u.pathname.match(/^\/([^/]+)\/?$/)?.[1];
+  } else if (["www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com"].includes(u.hostname)) {
+    id = u.pathname === "/watch" ? u.searchParams.get("v")
+      : u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/)?.[1];
+  }
+  return /^[a-zA-Z0-9_-]{11}$/.test(id || "") ? id : "";
+}
+
 export function mediaKind(src, type = "", medium = "") {
   if (medium === "audio" || /^audio\//i.test(type)) return "audio";
   if (medium === "video" || /^video\//i.test(type)) return "video";
@@ -101,7 +118,12 @@ export async function parse(text, base, now = Date.now()) {
           ? dom.getInnerHTML(content)
           : value(content)
       ).slice(0, 256000);
-      const body = plain(markup).slice(0, 64000);
+      // YouTube puts the uploader's plain-text description in media:group.
+      // Keep it out of HTML parsing, even if it contains angle brackets.
+      const description = !content && youtubeVideoId(link)
+        ? value(dom.findOne(c => c.name === "media:description", n.children))
+        : "";
+      const body = (description || plain(markup)).slice(0, 64000);
       const images = new Set();
       const attachments = new Map();
       for (const media of dom.findAll(
@@ -192,7 +214,7 @@ export function merge(previous, incoming) {
   for (const x of previous) if (!result.has(x.id)) result.set(x.id, x);
   return [...result.values()];
 }
-export function outlines(text) {
+export function outlines(text, { fallbackName = true } = {}) {
   const body = first(first(xml(text), "opml"), "body"),
     feeds = new Map();
   function walk(n, folder = "") {
@@ -203,7 +225,7 @@ export function outlines(text) {
         feeds.set(link, {
           url: link,
           folder,
-          title: title || text || new URL(link).hostname,
+          title: title?.trim() || text?.trim() || (fallbackName ? new URL(link).hostname : ""),
         });
       else walk(child, folder || text || title || "");
     }

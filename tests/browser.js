@@ -192,7 +192,8 @@ try {
   assert.equal(await p.locator(".storyText a[href],.storyText img").count(), 0);
   assert.equal(photos, 0);
   const loadArticle = p.getByRole("button", { name: "Load full article", exact: true });
-  assert.equal(await loadArticle.count(), 1);
+  const showArticle = p.getByRole("button", { name: "Show article", exact: true });
+  assert.equal(await showArticle.count(), 1);
   await click(".extract");
   await check(".storyText", "Inside the original article");
   assert.equal(await loadArticle.count(), 0);
@@ -212,9 +213,10 @@ try {
     () => document.querySelector(".storyText img")?.naturalWidth > 0,
   );
   assert.ok(photos > 0);
-  await click(".extract");
+  assert.equal(await p.locator(".extract").count(), 0);
+  await click(".row");
+  await click(".row");
   await check(".body", "First paragraph");
-  await click(".showImages");
   assert.equal(await p.locator(".storyText img").count(), 0);
   await click(".extract");
   await check(".storyText", "Inside the original article");
@@ -265,6 +267,7 @@ try {
   await check("#list", "First story");
   await p.reload();
   await click(".row");
+  await showArticle.click();
   await check(".storyText", "Inside the original article");
   assert.equal(articleRequests, 2);
   assert.equal(await p.inputValue("#theme"), "dark");
@@ -429,14 +432,14 @@ try {
   assert.equal(await loadArticle.count(), 1);
   await click(".row");
   await check(".storyText", "Inside the original article");
-  assert.equal(await loadArticle.count(), 0);
+  assert.equal(await p.locator(".extract").count(), 0);
   assert.equal(await p.locator(".showImages,.storyText img").count(), 0);
   await click("#edit");
   await p.selectOption("#overridereading", "feed");
   await p.selectOption("#overridephotos", "");
   await click("#editor .primary");
   await check(".storyText", "First paragraph");
-  assert.equal(await p.locator(".extract").count(), 0);
+  assert.equal(await showArticle.count(), 1);
   await click("#settings");
   await p.selectOption("#defaultphotos", "always");
   await click("#options .close");
@@ -534,6 +537,7 @@ try {
   await p.waitForSelector("#refresh:enabled");
   assert.equal(await p.locator("article").count(), 1);
   await click(".row");
+  await showArticle.click();
   await check(".storyText", "Inside the original article");
   await upload("#restore", {
     name: "old.json",

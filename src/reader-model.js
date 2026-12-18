@@ -15,7 +15,8 @@ export function normalizeLibrary(library, accountId) {
   return library.feeds.map((source) => ({
     url: `pro:${source.kind}:${source.feed_id}`,
     sourceUrl: source.kind === "public" ? source.source_url : undefined,
-    title: source.display_title || source.source_title || "Feed",
+    title: source.display_title || source.source_title ||
+      (source.source_url ? new URL(source.source_url).hostname : "Private feed"),
     folder: folders.get(source.folder_id) || "",
     folderId: source.folder_id,
     sidebarIndex: ranks.get(source.feed_id),
@@ -23,6 +24,10 @@ export function normalizeLibrary(library, accountId) {
       accountId,
       feedId: source.feed_id,
       kind: source.kind,
+      displayTitle: source.display_title || "",
+      sourceTitle: source.source_title || "",
+      syncing: !!source.pending && !!source.initial,
+      failed: !!source.failed && !source.pending && !source.storage_blocked,
       storage: source.kind === "private" ? library.storage : undefined,
       storageBlocked: !!source.storage_blocked,
     },

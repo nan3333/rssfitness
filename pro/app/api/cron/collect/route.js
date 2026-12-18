@@ -1,27 +1,35 @@
 import { timingSafeEqual } from "node:crypto";
-import { collectBatch } from "../../../../worker/collect.js";
+import { collectDue } from "../../../../worker/collect.js";
+import { readJson } from "../../../../lib/server/http.js";
 export const maxDuration = 240;
 export const dynamic = "force-dynamic";
 
-export async function GET(request) {
-  const secret = process.env.CRON_SECRET;
+function authorized(request, secret) {
   const actual = Buffer.from(request.headers.get("authorization") || "");
   const expected = Buffer.from("Bearer " + secret);
-  if (
-    !secret ||
-    secret.length < 32 ||
-    actual.length !== expected.length ||
-    !timingSafeEqual(actual, expected)
-  )
+  return !!secret && secret.length >= 32 &&
+    actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export async function GET(request) {
+  if (!authorized(request, process.env.CRON_SECRET)) return new Response(null, { status: 401 });
+  return run();
+}
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+export async function POST(request) {
+  if (process.env.STAGING_JOBS !== "1" || !authorized(request, process.env.STAGING_COLLECTION_TOKEN))
     return new Response(null, { status: 401 });
+  const { accountId, ids } = await readJson(request).catch(() => null) || {};
+  if (typeof accountId !== "string" || !uuid.test(accountId) || !Array.isArray(ids) || !ids.length || ids.length > 500 ||
+      !ids.every(id => typeof id === "string" && uuid.test(id)))
+    return new Response(null, { status: 400 });
+  return run({ accountId, ids });
+}
+
+async function run(target) {
   try {
-    let count = 0;
-    const deadline = Date.now() + 45000;
-    for (let batch = 0; batch < 10 && Date.now() < deadline; batch++) {
-      const claimed = await collectBatch();
-      count += claimed;
-      if (!claimed) break;
-    }
+    const count = await collectDue(target);
     return Response.json(
       { count },
       { headers: { "Cache-Control": "no-store" } },

@@ -3,6 +3,26 @@ import { privateFeedFilter } from "./private-secrets.js";
 // Keep responses under the platform limit, even for libraries with rich markup.
 // The cursor is a sort position only. Every page checks current memberships.
 const maxBytes = 4_000_000;
+export async function libraryFeeds(client, accountId) {
+  const result = await client.query(
+    `SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,
+            f.normalized_url AS source_url,false AS storage_blocked,
+            j.available_at <= now() AS pending, f.checked_at IS NULL AS initial,
+            f.last_error_code IS NOT NULL AS failed
+       FROM public_feed_memberships m JOIN public_feeds f ON f.id=m.feed_id
+       LEFT JOIN public_feed_jobs j ON j.feed_id=f.id
+       WHERE m.account_id=$1 AND m.removed_at IS NULL
+     UNION ALL
+     SELECT 'private',p.id,p.display_title,p.folder_id,p.source_title,NULL,
+            p.last_error_code = 'STORAGE_LIMIT', j.available_at <= now(),
+            p.checked_at IS NULL, p.last_error_code IS NOT NULL
+       FROM private_feeds p LEFT JOIN private_feed_jobs j ON j.account_id=p.account_id AND j.feed_id=p.id
+       WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()}`,
+    [accountId],
+  );
+  return result.rows;
+}
+
 export async function libraryPage(client, accountId, cursor) {
   const first = !cursor;
   const [feedId, itemId] = cursor
@@ -10,18 +30,7 @@ export async function libraryPage(client, accountId, cursor) {
     : ["00000000-0000-0000-0000-000000000000", ""];
   const page = { accountId, entries: [] };
   if (first) {
-    page.feeds = (
-      await client.query(
-        `
-      SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,f.normalized_url AS source_url,false AS storage_blocked
-        FROM public_feed_memberships m JOIN public_feeds f ON f.id=m.feed_id
-        WHERE m.account_id=$1 AND m.removed_at IS NULL
-      UNION ALL
-      SELECT 'private',id,display_title,folder_id,display_title,NULL,last_error_code = 'STORAGE_LIMIT'
-        FROM private_feeds WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}`,
-        [accountId],
-      )
-    ).rows;
+    page.feeds = await libraryFeeds(client, accountId);
     if (page.feeds.some(f => f.kind === "private"))
       page.storage = { used: await privateUsage(client, accountId), limit: privateLimit };
     page.folders = (

@@ -9,8 +9,28 @@ import {
   url,
   restore,
   discover,
+  youtubeVideoId,
 } from "../src/core.js";
 const base = "https://test.invalid/news/";
+test("YouTube feed links and Shorts resolve only to validated video IDs", async () => {
+  const id = "Abc_12-xy89";
+  for (const path of ["www.youtube.com/watch?v=" + id + "&list=ignored",
+    "youtube.com/shorts/" + id + "?feature=share", "m.youtube.com/live/" + id,
+    "youtu.be/" + id, "www.youtube.com/embed/" + id])
+    assert.equal(youtubeVideoId("https://" + path), id);
+  for (const path of ["youtube.com.evil.test/watch?v=" + id, "youtube.com@" + "evil.test/watch?v=" + id,
+    "www.youtube.com/watch?v=invalid", "www.youtube.com/shorts/" + id + "/extra",
+    "youtube.com/channel/" + id, "youtu.be/" + id + "%2F"])
+    assert.equal(youtubeVideoId("https://" + path), "");
+  const { items: [entry] } = await parse(
+    `<feed xmlns:media="http://search.yahoo.com/mrss/"><entry>
+       <title>News</title><link rel="alternate" href="https://www.youtube.com/shorts/${id}"/>
+       <media:group><media:content url="https://www.youtube.com/v/${id}" type="application/x-shockwave-flash"/>
+         <media:description>Stocks &amp; bonds &lt;iframe&gt;</media:description>
+       </media:group></entry></feed>`, base);
+  assert.equal(entry.body, "Stocks & bonds <iframe>");
+  assert.equal(entry.markup, "");
+});
 test("RSS media, Atom XHTML and full article cache identity", async () => {
   const {
     items: [rss],

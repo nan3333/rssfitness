@@ -10,24 +10,24 @@ This app uses Stripe Checkout for subscriptions and Stripe's hosted customer por
 2. Create a sandbox for this app from the Dashboard sandbox controls, or turn on **Test mode** if your account uses that mode. Confirm the Dashboard clearly shows the sandbox/test environment before creating anything.
 3. Work only in this environment for the steps below. Stripe keeps sandbox/test objects and keys separate from Live mode.
 
-Stripe's [API keys guide](https://docs.stripe.com/keys) explains the separation between test and live credentials. For this app, the server key must be the secret key for this exact sandbox (usually `sk_test_...`). This app does not need a publishable Stripe key: Checkout and the customer portal are opened through server-created sessions.
+Use an account-level [restricted test key](https://docs.stripe.com/keys) from the RSS fitness sandbox. The staging jobs service checks for the `rk_test_` prefix before accessing private feeds. A shared runtime key needs write access to Customers, Checkout Sessions and portal sessions, and read access to Subscriptions, Products and Prices. Keep catalog and webhook administration separate from the deployed key. The app opens server-created sessions and needs no publishable Stripe key.
 
 ## 2. Create the subscription product and prices
 
-1. In the sandbox Dashboard, open **Product catalogue** and create one product, such as **RSS fitness Pro**.
-2. Add a recurring monthly price and a recurring yearly price. Choose the intended currency and amounts. Use a one-month interval for monthly and a one-year interval for yearly.
-3. Save both prices. Open each price's details and copy its `price_...` ID. Use the IDs for the sandbox prices, not the product ID and not Live-mode price IDs.
+1. In the sandbox Dashboard, open **Product catalogue** and create **RSS fitness Pro** and **RSS fitness Pro Plus**.
+2. Add recurring USD prices of $2.99 monthly and $29.99 yearly for Pro, and $5.99 monthly and $59.99 yearly for Pro Plus. Use a one-month interval for monthly and a one-year interval for yearly.
+3. Save all four prices. Open each price's details and copy its `price_...` ID. Use the IDs for the sandbox prices, not the product ID and not Live-mode price IDs.
 
-The app sends these configured prices to Checkout as the only allowed plans. The buttons are labelled **Choose monthly** and **Choose yearly** in `/pro/account`.
+The app sends these configured prices to Checkout as the only allowed plans. Choose an interval under the corresponding plan on `/pro`.
 
 ## 3. Configure the customer portal
 
-The app creates customer portal sessions at `/api/v1/billing/portal`; the Stripe account's default customer portal configuration applies.
+The app creates portal sessions at `/api/v1/billing/portal`. Set `STRIPE_PORTAL_CONFIGURATION` on the web project to an RSS fitness configuration ID (`bpc_…`) from the same Stripe environment. Leaving it blank uses the account default. Each environment needs its own ID.
 
 1. Open the Dashboard's **Settings → Billing → Customer portal** (Stripe may label the entry **Customer portal** under Billing).
-2. In the sandbox configuration, enable subscription cancellation. Choose cancellation at the end of the billing period for a typical subscription, and enable payment-method updates and invoice history as appropriate.
-3. If customers should switch between monthly and yearly plans in the portal, enable subscription updates and add both prices to the eligible product/price list. The prices must belong to the product used for the subscription.
-4. Save and make this the default portal configuration for the sandbox. Review the portal in Stripe's preview.
+2. Use a separate configuration for RSS fitness. Set its headline to “Manage your RSS fitness subscription.” Keep the shared account default and public business information unchanged.
+3. Check cancellation timing, payment-method updates, invoice history, and pause options. If enabling plan switching, limit the eligible list to both RSS fitness products and their four prices.
+4. Review a fresh portal session from Manage billing. The account controls the portal business name, logo and colors. Checkout sets its own display name, icon, background and button color for this app.
 
 The portal is optional for creating Checkout subscriptions, but required to exercise **Manage billing** successfully. See Stripe's [customer portal configuration guide](https://docs.stripe.com/customer-management/configure-portal).
 
@@ -36,9 +36,13 @@ The portal is optional for creating Checkout subscriptions, but required to exer
 In `pro/.env.local` (copy `pro/.env.example` first), set the server-side billing values:
 
 ```dotenv
-STRIPE_SECRET_KEY=sk_test_...
+STRIPE_SECRET_KEY=rk_test_...
 STRIPE_PRICE_MONTHLY=price_...
 STRIPE_PRICE_YEARLY=price_...
+STRIPE_PRICE_PLUS_MONTHLY=price_...
+STRIPE_PRICE_PLUS_YEARLY=price_...
+STRIPE_PORTAL_CONFIGURATION=bpc_...
+STRIPE_PAYMENT_METHOD_CONFIGURATION=pmc_...
 PUBLIC_APP_URL=http://localhost:3000
 ```
 
@@ -63,9 +67,9 @@ The receiver is `POST /api/webhooks/stripe`. It needs the exact signing secret f
 4. Copy the `whsec_...` signing secret printed by `stripe listen` into `STRIPE_WEBHOOK_SECRET` in `pro/.env.local`, then restart the app. This CLI secret is for that local listener; do not substitute a Dashboard endpoint's secret.
 5. Keep the CLI listener running while you test. It forwards Stripe sandbox events to the local app.
 
-### Public staging app
+### Staging jobs service
 
-For a staging URL reachable by Stripe, create a webhook destination in the same sandbox, with URL `https://<staging-host>/api/webhooks/stripe`. Select these event types:
+The protected web preview cannot accept Stripe deliveries. Create a webhook destination in the same sandbox at `https://rssfitness-staging-jobs.vercel.app/api/webhooks/stripe`. Select these event types:
 
 - `customer.subscription.created`
 - `customer.subscription.updated`
@@ -83,10 +87,10 @@ These are the subscription lifecycle events the route processes. Copy that desti
 
 ## Troubleshooting
 
-- **Checkout says billing is unavailable:** check `STRIPE_SECRET_KEY`, both `STRIPE_PRICE_*` values, and `PUBLIC_APP_URL`; restart the app. Confirm the price IDs belong to the same sandbox as the key.
+- **Checkout says billing is unavailable:** check `STRIPE_SECRET_KEY`, all four `STRIPE_PRICE_*` values, and `PUBLIC_APP_URL`; restart the app. Confirm the price IDs belong to the same sandbox as the key.
 - **Checkout opens but status stays inactive:** inspect the webhook delivery. Check the destination URL, selected subscription events, and whether `STRIPE_WEBHOOK_SECRET` matches the current CLI listener or Dashboard destination. The webhook requires a successful Stripe API retrieval and database access before it updates entitlements.
 - **Signature verification fails locally:** copy the current `whsec_...` emitted by the running `stripe listen` process. A regenerated listener secret will not match the previous value.
-- **Manage billing errors:** confirm that the test account has completed checkout, and that a default customer portal configuration is enabled in the same sandbox.
+- **Manage billing errors:** confirm that the test account has completed checkout and the selected portal configuration is active in the same sandbox.
 - **Wrong-mode or missing price:** retrieve the sandbox price IDs again and ensure the app's `sk_test_...` key is from that same sandbox. Live and sandbox objects are not interchangeable.
 
 ## Clean up

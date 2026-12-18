@@ -3,7 +3,7 @@ import { createElement as h } from "react";
 // Both readers mount this header. Each host supplies its account actions.
 export function ReaderHeader({
   icon, home, pro = false, sidebarOpen = false, busy = false,
-  onMenu, onSubscribe, onRefresh, onSettings, theme, account,
+  readOnly, onMenu, onSubscribe, onRefresh, onSettings, theme, account,
 }) {
   return h("header", { className: "readerHeader" },
     h("button", {
@@ -14,11 +14,11 @@ export function ReaderHeader({
       h("img", { src: icon, alt: "", loading: "lazy" }),
       h("span", null, "RSS fitness", h("span", { className: "proSuffix" }, pro ? " Pro" : null)),
     ),
-    h("button", { id: "add", className: "primary", onClick: onSubscribe }, "＋ Subscribe"),
+    !readOnly && h("button", { id: "add", className: "primary", onClick: onSubscribe }, "＋ Subscribe"),
     h("span", { className: "space" }),
-    h("button", { id: "refresh", disabled: busy, onClick: onRefresh }, "↻ Refresh"),
+    !readOnly && h("button", { id: "refresh", disabled: busy, onClick: onRefresh }, "↻ Refresh"),
     theme ?? h("button", { id: "themeToggle", "aria-label": "Toggle theme" }),
-    h("button", { id: "settings", onClick: onSettings }, "Settings"),
+    !readOnly && h("button", { id: "settings", onClick: onSettings }, "Settings"),
     account,
   );
 }

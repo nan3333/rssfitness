@@ -1,0 +1,106 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
+import { gzipSync, brotliCompressSync } from "node:zlib";
+import https from "node:https";
+import dns from "node:dns/promises";
+import pg from "pg";
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { migrate } from "../db/migrate.js";
+import { POST } from "../app/api/cron/collect/route.js";
+import { libraryFeeds } from "../lib/server/library.js";
+import { encryptPrivateValues } from "../lib/server/private-secrets.js";
+import { articleContent } from "../lib/server/safe-feed-fetch.js";
+import { normalizeLibrary } from "../../src/reader-model.js";
+
+function publisher(t, respond) {
+  t.mock.method(dns, "lookup", async () => [{ address: "1.1.1.1", family: 4 }]);
+  return t.mock.method(https, "get", (url, options, callback) => {
+    const { status = 200, headers = {}, body = "" } = respond(url, options);
+    callback(Object.assign(Readable.from([Buffer.from(body)]), { statusCode: status, headers }));
+    return new EventEmitter();
+  });
+}
+
+test("staging dispatch collects only selected due jobs and preserves subscriber names", async t => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  t.after(() => db.close());
+  await migrate(db, { log() {} });
+  const account = randomUUID(), pub = randomUUID(), priv = randomUUID(), other = randomUUID();
+  delete process.env.LOCAL_FEED_KEY;
+  Object.assign(process.env, {
+    STAGING_JOBS: "1", STRIPE_SECRET_KEY: "rk_test_fixture",
+    STAGING_COLLECTION_TOKEN: randomBytes(32).toString("hex"),
+    FEED_KEYRING: JSON.stringify({ current: "v1", keys: { v1: randomBytes(32).toString("hex") } }),
+    DATABASE_URL_WORKER: "postgresql://test:replace-me@fixture.invalid/test",
+  });
+  const enc = await encryptPrivateValues(account, priv, "https://news.test/private", null);
+  await db.exec(`SET ROLE pro_app; SET app.account_id='${account}';
+    INSERT INTO accounts(id) VALUES ('${account}');
+    INSERT INTO public_feeds(id,normalized_url,etag)
+      VALUES ('${pub}','https://news.test/rss','legacy'), ('${other}','https://news.test/other',NULL);
+    INSERT INTO public_feed_memberships(account_id,feed_id)
+      VALUES ('${account}','${pub}'), ('${account}','${other}');
+    INSERT INTO public_feed_jobs(feed_id) VALUES ('${other}'), ('${pub}');`);
+  await db.query(`INSERT INTO private_feeds(account_id,id,encrypted_url,wrapped_data_key,kms_key_id,display_title)
+    VALUES ($1,$2,$3,$4,$5,'My name')`, [account, priv, enc.encryptedUrl, enc.wrappedKey, enc.keyId]);
+  await db.query("INSERT INTO private_feed_jobs(account_id,feed_id) VALUES ($1,$2)",[account,priv]);
+  const list = async () => normalizeLibrary({
+    folders: [], feeds: (await libraryFeeds(db, account)).map(f => ({ ...f, items: [] })),
+  }, account);
+  assert.ok((await list()).every(f => f.pro.syncing));
+  assert.equal((await list()).find(f => f.pro.feedId === pub).title, "news.test");
+  await db.exec("RESET ROLE; SET ROLE pro_worker");
+  t.mock.method(pg.Pool.prototype, "connect", async () => ({
+    query: (sql, args) => db.query(sql, args), release() {},
+  }));
+  const upstream = publisher(t, (url, options) => {
+    assert.equal(options.headers["if-none-match"], undefined);
+    return { body: url.pathname === "/rss"
+      ? "<rss><channel><title>A &amp; B</title><item><title>Story</title></item></channel></rss>"
+      : "<feed><title>Private Atom</title></feed>" };
+  });
+  const dispatch = (ids, token = process.env.STAGING_COLLECTION_TOKEN) =>
+    POST(new Request("https://jobs.test/api/cron/collect", {
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token },
+      body: JSON.stringify({ accountId: account, ids }),
+    }));
+  assert.equal((await dispatch([pub], "bad")).status, 401);
+  assert.equal((await dispatch([])).status, 400);
+  for (const id of [pub, priv]) {
+    assert.deepEqual(await (await dispatch([id])).json(), { count: 1 });
+    assert.deepEqual(await (await dispatch([id])).json(), { count: 0 });
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+  await db.exec("RESET ROLE; SET ROLE pro_app");
+  const feeds = await list();
+  assert.equal(feeds.find(f => f.pro.feedId === pub).title, "A & B");
+  assert.equal(feeds.find(f => f.pro.feedId === priv).title, "My name");
+  assert.deepEqual(feeds.filter(f => f.pro.syncing).map(f => f.pro.feedId), [other]);
+  await db.exec("UPDATE private_feeds SET display_title=''");
+  assert.equal((await list()).find(f => f.pro.feedId === priv).title, "Private Atom");
+  assert.equal((await db.query("SELECT title FROM public_entries")).rows[0].title, "Story");
+});
+
+test("publisher responses are decoded within limits and unavailable articles fall back safely", async t => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const html = "<article>Story</article>";
+  const upstream = publisher(t, url => {
+    const headers = { "content-type": "text/html; charset=utf-8" };
+    if (url.pathname === "/blocked") return { status: 403 };
+    if (url.pathname === "/redirect") return { status: 301, headers: { location: "https://127.0.0.1/" } };
+    if (url.pathname === "/binary") return { headers: { "content-type": "application/pdf" } };
+    if (url.pathname === "/br") return { headers: { ...headers, "content-encoding": "br" }, body: brotliCompressSync(html) };
+    return { headers: { ...headers, "content-encoding": "gzip" },
+      body: gzipSync(url.pathname === "/large" ? "a".repeat(5000001) : html) };
+  });
+  for (const path of ["br", "gzip"])
+    assert.equal((await articleContent("https://news.test/" + path)).html, html);
+  for (const path of ["blocked", "redirect", "binary", "large"])
+    assert.deepEqual(await articleContent("https://news.test/" + path + "?token=sensitive"), { available: false });
+  assert.equal(upstream.mock.callCount(), 6);
+  assert.doesNotMatch(JSON.stringify(warnings.mock.calls.map(c => c.arguments)), /sensitive|news.test/);
+});

@@ -2,11 +2,31 @@ import dns from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { promisify } from "node:util";
+import { brotliDecompress, gunzip, inflate } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { parse } from "../../../packages/reader-core/index.js";
 
 const maxBytes = 5_000_000;
 const timeoutMs = 20_000;
+const decoders = new Map([
+  ["br", promisify(brotliDecompress)],
+  ["gzip", promisify(gunzip)],
+  ["deflate", promisify(inflate)],
+]);
+
+async function decodeBody(chunks, encoding) {
+  const bytes = Buffer.concat(chunks);
+  if (encoding === "identity") return bytes.toString("utf8");
+  const decode = decoders.get(encoding);
+  if (!decode) throw Error("COMPRESSED_FEED_UNSUPPORTED");
+  try {
+    const decoded = await decode(bytes, { maxOutputLength: maxBytes });
+    return decoded.toString("utf8");
+  } catch (error) {
+    throw Error(error.code === "ERR_BUFFER_TOO_LARGE" ? "FEED_TOO_LARGE" : "FEED_DECODE_FAILED");
+  }
+}
 
 import { validatePrivateFeedUrl, validateFeedAuth } from "./feed-auth.js";
 export { validatePrivateFeedUrl };
@@ -38,7 +58,7 @@ async function pinnedAddress(hostname) {
     : await dns.lookup(plainHost, { all: true, verbatim: true });
   if (!answers.length || answers.some(({ address }) => !publicAddress(address)))
     throw new Error("FEED_DESTINATION_BLOCKED");
-  return answers[0];
+  return answers.find(answer => answer.family === 4) || answers[0];
 }
 
 export async function assertPublicFeedDestination(url) {
@@ -76,8 +96,10 @@ function requestPinned(url, address, headers) {
       });
       res.on("end", () => {
         const encoding = (res.headers["content-encoding"] || "identity").toLowerCase();
-        if (encoding !== "identity") return reject(new Error("COMPRESSED_FEED_UNSUPPORTED"));
-        resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") });
+        const status = res.statusCode || 0;
+        if (status < 200 || status >= 300)
+          return resolve({ status, headers: res.headers, body: "" });
+        decodeBody(chunks, encoding).then(body => resolve({ status, headers: res.headers, body }), reject);
       });
     });
 
@@ -91,16 +113,44 @@ export async function fetchPublicArticle(rawUrl) {
   let current = validatePublicFeedUrl(rawUrl);
   for (let redirects = 0; redirects <= 3; redirects++) {
     const address = await pinnedAddress(current.hostname);
-    const response = await requestPinned(current, address, { accept: "text/html, application/xhtml+xml" });
+    const response = await requestPinned(current, address, {
+      accept: "text/html, application/xhtml+xml",
+      "accept-encoding": "gzip, deflate, br",
+    });
     if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.location) {
       current = validatePublicFeedUrl(new URL(response.headers.location, current));
       continue;
     }
-    if (response.status !== 200 || !/^(text\/html|application\/xhtml\+xml)(;|$)/i.test(response.headers["content-type"] || ""))
-      throw Error("ARTICLE_UNAVAILABLE");
-    return { html: response.body, base: current.href };
+    if (response.status !== 200) throw Error("ARTICLE_HTTP_" + response.status);
+    if (!/^(text\/html|application\/xhtml\+xml)\s*(;|$)/i.test(response.headers["content-type"] || ""))
+      throw Error("ARTICLE_NOT_HTML");
+    const article = { html: response.body, base: current.href };
+    // Escaping HTML inside JSON can exceed the platform's response limit.
+    if (Buffer.byteLength(JSON.stringify(article)) > 4_000_000) throw Error("FEED_TOO_LARGE");
+    return article;
   }
-  throw Error("ARTICLE_UNAVAILABLE");
+  throw Error("FEED_REDIRECT_LIMIT");
+}
+
+const articleFailures = new Set([
+  "ARTICLE_NOT_HTML", "INVALID_FEED_URL", "FEED_DESTINATION_BLOCKED", "FEED_REDIRECT_LIMIT",
+  "FEED_CONNECTION_FAILED", "FEED_FETCH_FAILED", "FEED_TIMEOUT", "FEED_TOO_LARGE",
+  "FEED_DECODE_FAILED", "COMPRESSED_FEED_UNSUPPORTED", "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT",
+]);
+
+// Full text is optional. Only expected upstream failures fall back to the
+// existing entry. Never log publisher URLs, headers or response bodies.
+export async function articleContent(link) {
+  try {
+    return await fetchPublicArticle(link);
+  } catch (error) {
+    const reason = articleFailures.has(error.message) || /^ARTICLE_HTTP_\d{3}$/.test(error.message)
+      ? error.message
+      : ["ENOTFOUND", "EAI_AGAIN", "ENODATA", "ERR_INVALID_URL"].includes(error.code) ? error.code : null;
+    if (!reason) throw error;
+    console.warn("Article unavailable", { reason });
+    return { available: false };
+  }
 }
 
 export async function fetchAndParseFeed(rawUrl, auth, previous = {}, { privateFeed = true } = {}) {

@@ -135,7 +135,7 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
     const data = Object.fromEntries(new FormData(form));
     data.folder = creating ? data.folderName.trim() : group;
     delete data.folderName;
-    data.title = data.title?.trim() || feed?.title || "";
+    data.title = data.title?.trim() || (host.cloud ? "" : feed?.title || "");
     setBusy(true);
     setMessage(feed ? "Saving…" : "Checking feed…");
     try {
@@ -250,12 +250,13 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
         )}
         {(feed || host.cloud) && (
           <label>
-            Name
+            {host.cloud ? "Name (optional)" : "Name"}
             <input
               id="title"
               name="title"
-              defaultValue={feed?.title}
-              required={!!feed}
+              defaultValue={host.cloud ? feed?.pro?.displayTitle : feed?.title}
+              placeholder={host.cloud ? feed?.pro?.sourceTitle || "Use the feed title" : undefined}
+              required={!!feed && !host.cloud}
             />
           </label>
         )}
@@ -472,9 +473,9 @@ export function Settings({
       if (host.cloud && selected.size > 1000000)
         throw Error("Import an OPML file under 1 MB.");
       const text = await selected.text();
-      const data = backup.current ? restore(text) : outlines(text);
-      if (host.cloud && data.length > 100)
-        throw Error("Import up to 100 feeds at a time.");
+      const data = backup.current ? restore(text) : outlines(text, { fallbackName: !host.cloud });
+      if (host.cloud && data.length > host.feedLimit)
+        throw Error(`Import up to ${host.feedLimit} feeds at a time.`);
       setReview(data);
       setMessage(
         (backup.current
@@ -508,18 +509,7 @@ export function Settings({
       }}
     >
       <h2 id="settingsTitle">Settings</h2>
-      <ThemeSelect />
-      {extras?.access}
-      <h3>Reading</h3>
-      <div id="readingOptions">
-        <Preferences values={prefs} update={update} />
-      </div>
-      <p>
-        Automatic mode loads linked articles under 1,200 characters when opened,
-        except private Pro feeds and media posts. Full articles stay on this
-        device. Images load automatically by default. Image hosts can see your
-        IP address.
-      </p>
+      {extras?.account}
       {storage && (
         <>
           <h3>Private feed storage</h3>
@@ -529,6 +519,19 @@ export function Settings({
           )}
         </>
       )}
+      <ThemeSelect />
+      {extras?.access}
+      <h3>Reading</h3>
+      <div id="readingOptions">
+        <Preferences values={prefs} update={update} />
+      </div>
+      <p>
+        Automatic mode loads linked articles for entries under 1,200 characters,
+        except private Pro feeds and media posts. On demand starts with the feed
+        entry. Feed only skips article downloads. You can still show articles
+        saved on this device. Images load automatically by default. Image hosts
+        can see your IP address.
+      </p>
       {extras?.storage}
       <h3>Subscriptions</h3>
       <Organize feeds={feeds} organize={organize} />
@@ -578,7 +581,6 @@ export function Settings({
           Restore backup
         </button>
       )}
-      {extras?.account}
       <h3>Keyboard shortcuts</h3>
       <button
         id="shortcuts"

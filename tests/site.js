@@ -29,8 +29,8 @@ for (const engine of [chromium, firefox]) {
       );
       assert.equal(await page.locator("#how ol > li").count(), 3);
       assert.equal(
-        await page.locator('a[href="#demo"]').textContent(),
-        "Live demo below",
+        await page.locator('.hero a[href="/demo"]').textContent(),
+        "Open full-screen demo ↗",
       );
       assert.equal(await page.locator("#how h2").count(), 0);
       assert.equal(

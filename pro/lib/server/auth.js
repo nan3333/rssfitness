@@ -1,4 +1,5 @@
-import {membership} from "./membership.js";
+import { tiers } from "../plans.js";
+import { membership } from "./membership.js";
 import { isEntitled } from "./entitlements.js";
 import { auth } from "@clerk/nextjs/server";
 import { createHash, randomUUID } from "node:crypto";
@@ -49,12 +50,16 @@ export async function resolveAccount(subject) {
   );
 }
 
+async function requireFeedLimit(accountId) {
+  const row = await membership(accountId);
+  if (!isEntitled(row)) throw new HttpError(402, "PRO_ENTITLEMENT_REQUIRED");
+  return tiers[row.tier].feedLimit;
+}
+
 export async function requireClerkAccount({ entitlement = false } = {}) {
   const subject = await clerkSubject();
   const accountId = await resolveAccount(subject);
-  if (entitlement && !isEntitled(await membership(accountId)))
-    throw new HttpError(402, "PRO_ENTITLEMENT_REQUIRED");
-  return { accountId, subject };
+  return { accountId, subject, feedLimit: entitlement ? await requireFeedLimit(accountId) : undefined };
 }
 
 export async function requireDeviceAccount(request, { entitlement = false } = {}) {
@@ -78,9 +83,7 @@ export async function requireDeviceAccount(request, { entitlement = false } = {}
   });
   if (!found) throw new HttpError(401, "DEVICE_SESSION_INVALID");
   const { account_id: accountId, device_id: deviceId } = found;
-  if (entitlement && !isEntitled(await membership(accountId)))
-    throw new HttpError(402, "PRO_ENTITLEMENT_REQUIRED");
-  return { accountId, deviceId };
+  return { accountId, deviceId, feedLimit: entitlement ? await requireFeedLimit(accountId) : undefined };
 }
 
 export async function requireAccount(request, options = {}) {

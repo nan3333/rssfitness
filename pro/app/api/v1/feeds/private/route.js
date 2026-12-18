@@ -1,3 +1,5 @@
+import { feedCapacity } from "../../../../../lib/server/membership.js";
+import { scheduleCollection } from "../../../../../lib/server/collection.js";
 import { lockStorage, privateLimit, privateUsage } from "../../../../../lib/server/storage.js";
 import { randomUUID } from "node:crypto";
 import { requireAccount } from "../../../../../lib/server/auth.js";
@@ -39,14 +41,9 @@ export async function POST(request) {
            WHERE m.account_id=$1 AND m.feed_id=$2 AND m.removed_at IS NULL`,[accountId,migrate]);
         if (!removed.rowCount) throw Error("SUBSCRIPTION_CHANGED");
       }
-      const limits = await client.query(
-        `SELECT (SELECT count(*) FROM public_feed_memberships WHERE account_id = $1 AND removed_at IS NULL) +
-                (SELECT count(*) FROM private_feeds WHERE account_id = $1 AND removed_at IS NULL) AS total,
-                (SELECT count(*) FROM private_feeds WHERE account_id = $1 AND removed_at IS NULL) AS private_count`,
-        [accountId],
-      );
-      if (Number(limits.rows[0].total) >= 100) throw new Error("FEED_LIMIT_REACHED");
-      if (Number(limits.rows[0].private_count) >= 25) throw new Error("PRIVATE_FEED_LIMIT_REACHED");
+      const { remaining, privateCount } = await feedCapacity(client, accountId);
+      if (!remaining) throw new Error("FEED_LIMIT_REACHED");
+      if (privateCount >= 25) throw new Error("PRIVATE_FEED_LIMIT_REACHED");
       let folderId = null;
       if (typeof body.folder === "string" && body.folder.trim()) {
         const folder = await client.query(
@@ -63,7 +60,7 @@ export async function POST(request) {
            kms_key_id, display_title, folder_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         [accountId, feedId, encrypted.encryptedUrl, encrypted.encryptedAuth,
-          encrypted.wrappedKey, encrypted.keyId, title || url.hostname, folderId],
+          encrypted.wrappedKey, encrypted.keyId, title, folderId],
       );
       await client.query(
         `INSERT INTO private_feed_jobs (account_id, feed_id) VALUES ($1, $2)
@@ -102,6 +99,7 @@ export async function POST(request) {
       }
       return { id: feedId, title: title || url.hostname, host: url.hostname };
     }, { accountId });
+    scheduleCollection(accountId, [feedId]);
     return json(result, 201);
   } catch (error) {
     if (error?.message === "STORAGE_LIMIT")

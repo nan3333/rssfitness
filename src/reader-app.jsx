@@ -8,7 +8,7 @@ import { ReaderArticle } from "./reader-article.jsx";
 import { FeedDialog, Settings } from "./reader-dialogs.jsx";
 import { keyOf, rowsFor } from "./reader-model.js";
 
-function Sidebar({ feeds, scope, go, settings, organize }) {
+function Sidebar({ feeds, scope, go, settings, organize, readOnly }) {
   const drag = useRef(null);
   const [drop, setDrop] = useState(null);
   function reset() {
@@ -16,6 +16,7 @@ function Sidebar({ feeds, scope, go, settings, organize }) {
     setDrop(null);
   }
   function target(id) {
+    if (readOnly) return {};
     function position(e) {
       const rect = e.currentTarget.getBoundingClientRect();
       const part = (e.clientY - rect.top) / rect.height;
@@ -53,6 +54,7 @@ function Sidebar({ feeds, scope, go, settings, organize }) {
     };
   }
   const [collapsed, setCollapsed] = useState(() => {
+    if (readOnly) return new Set();
     try {
       const previous = JSON.parse(
         localStorage.collapsed || localStorage["reader.collapsed"] || "[]",
@@ -97,7 +99,7 @@ function Sidebar({ feeds, scope, go, settings, organize }) {
           const label = (hidden ? "Expand " : "Collapse ") + g;
           const items = group.map((f) =>
             entry(
-              (f.error ? "⚠ " : "") + f.title,
+              (f.error || f.pro?.failed ? "⚠ " : f.pro?.syncing ? "⟳ " : "") + f.title,
               f.url,
               [f],
               g ? "child" : "",
@@ -117,7 +119,7 @@ function Sidebar({ feeds, scope, go, settings, organize }) {
                     const next = new Set(collapsed);
                     if (hidden) next.delete(g);
                     else next.add(g);
-                    localStorage.collapsed = JSON.stringify([...next]);
+                    if (!readOnly) localStorage.collapsed = JSON.stringify([...next]);
                     setCollapsed(next);
                   }}
                 >
@@ -137,9 +139,9 @@ function Sidebar({ feeds, scope, go, settings, organize }) {
           </div>
         )}
       </nav>
-      <button id="transfer" onClick={settings}>
+      {!readOnly && <button id="transfer" onClick={settings}>
         Import &amp; export
-      </button>
+      </button>}
     </aside>
   );
 }
@@ -158,13 +160,14 @@ function Timestamp({ value }) {
 
 const defaults = { reading: "auto", photos: "always", shortcuts: "on" };
 export function ReaderApp({ host, account, notice, extras }) {
+  const readOnly = host.readOnly;
   const [feeds, setFeeds] = useState(null);
   const [error, setError] = useState("");
   const [scope, setScope] = useState("all");
   const [unread, setUnread] = useState(false);
   const [prefs, setPrefs] = useState(defaults);
   const [selected, select] = useState("");
-  const [open, setOpen] = useState("");
+  const [open, setOpen] = useState(() => host.initialArticle || "");
   const [limit, setLimit] = useState(100);
   const [sidebar, setSidebar] = useState(false);
   const [draft, setDraft] = useState(null);
@@ -211,6 +214,10 @@ export function ReaderApp({ host, account, notice, extras }) {
     }
   }
   useEffect(() => {
+    if (readOnly) {
+      reload();
+      return;
+    }
     setPrefs(
       Object.fromEntries(
         Object.entries(defaults).map(([key, value]) => [
@@ -246,7 +253,7 @@ export function ReaderApp({ host, account, notice, extras }) {
     find("h1")?.focus({ preventScroll: true });
   }
   function filter() {
-    localStorage.filter = unread ? "" : "unread";
+    if (!readOnly) localStorage.filter = unread ? "" : "unread";
     setUnread(!unread);
     go(scope);
   }
@@ -288,6 +295,7 @@ export function ReaderApp({ host, account, notice, extras }) {
     }
   }
   function change(items, field, value, expected) {
+    if (readOnly) return;
     const stamp = Math.max(Date.now(), lastStamp.current + 1);
     lastStamp.current = stamp;
     const keys = new Set(items.map((r) => r.key));
@@ -374,8 +382,8 @@ export function ReaderApp({ host, account, notice, extras }) {
         setOpen("");
         select(rows[next].key);
       } else if (row) {
-        if (k === "s") toggle(row, "star");
-        if (k === "m") toggle(row, "read");
+        if (!readOnly && k === "s") toggle(row, "star");
+        if (!readOnly && k === "m") toggle(row, "read");
         if (k === "v" && row.i.link)
           window.open(row.i.link, "_blank", "noopener,noreferrer");
         if (k === "enter" && e.target === document.body) expand(row);
@@ -391,8 +399,14 @@ export function ReaderApp({ host, account, notice, extras }) {
       : scope === "star"
         ? "Starred"
         : scope.slice(2));
+  const syncing = feedsList.some(f => f.pro?.syncing &&
+    (active ? f === active : scope === "all" || scope === "g:" + f.folder));
   const empty = !feedsList.length
     ? "Your first subscription"
+    : syncing
+      ? "Loading the first articles…"
+    : active?.pro?.failed
+      ? "Couldn’t refresh this feed"
     : scope === "star"
       ? "No starred items"
       : unread
@@ -401,6 +415,7 @@ export function ReaderApp({ host, account, notice, extras }) {
   return (
     <div className={"readerApp" + (sidebar ? " show" : "")} ref={root}>
       <ReaderHeader
+        readOnly={readOnly}
         icon={host.icon}
         home={host.home}
         pro={host.cloud}
@@ -414,7 +429,7 @@ export function ReaderApp({ host, account, notice, extras }) {
         onSubscribe={add}
         onRefresh={() => refresh()}
         onSettings={settings}
-        theme={<ThemeToggle />}
+        theme={!readOnly && <ThemeToggle />}
         account={account}
       />
       {notice}
@@ -432,13 +447,13 @@ export function ReaderApp({ host, account, notice, extras }) {
         <div role="status">Loading your library…</div>
       ) : (
         <main>
-          <Sidebar {...{ feeds, scope, go, settings, organize }} />
+          <Sidebar {...{ feeds, scope, go, settings, organize, readOnly }} />
           <section aria-label="Articles">
             <div className="bar">
               <h1 tabIndex={-1}>{heading}</h1>
               <span id="count">{count} unread</span>
               <span className="space" />
-              <button
+              {!readOnly && <button
                 id="edit"
                 hidden={!active}
                 onClick={() =>
@@ -446,15 +461,17 @@ export function ReaderApp({ host, account, notice, extras }) {
                 }
               >
                 Edit feed
-              </button>
+              </button>}
               <button id="filter" aria-pressed={unread} onClick={filter}>
                 Unread only
               </button>
-              <button id="mark" disabled={!count} onClick={markAll}>
+              {!readOnly && <button id="mark" disabled={!count} onClick={markAll}>
                 Mark all read
-              </button>
+              </button>}
             </div>
             <div id="warning" role="status">
+              {syncing && <p>Subscription saved. Checking for articles…</p>}
+              {active?.pro?.failed && <p>Check the feed URL or try refreshing. Pro will retry automatically.</p>}
               {feeds.some(f => f.pro?.storageBlocked &&
                 (active ? f === active : scope === "all" || scope === "g:" + f.folder)) && (
                 <p>Some private feed updates didn’t fit. Check private feed storage in Settings. Pro will retry automatically.</p>
@@ -515,7 +532,8 @@ export function ReaderApp({ host, account, notice, extras }) {
                   >
                     <button
                       className="star"
-                      title={i.star ? "Unstar" : "Star"}
+                      disabled={readOnly}
+                      title={readOnly ? "Read-only demo" : i.star ? "Unstar" : "Star"}
                       aria-label={"Star " + i.title}
                       aria-pressed={i.star}
                       onClick={() => toggle(row, "star")}
@@ -536,7 +554,7 @@ export function ReaderApp({ host, account, notice, extras }) {
                     </button>
                     {key === open && (
                       <ReaderArticle
-                        key={i.link}
+                        key={JSON.stringify([i.link, feed.reading || prefs.reading])}
                         row={row}
                         host={host}
                         preferences={prefs}
@@ -568,7 +586,7 @@ export function ReaderApp({ host, account, notice, extras }) {
           </button>
         )}
       </div>
-      {draft && (
+      {!readOnly && draft && (
         <FeedDialog
           {...{ draft, host, groups }}
           close={() => setDraft(null)}
@@ -581,14 +599,15 @@ export function ReaderApp({ host, account, notice, extras }) {
           }}
         />
       )}
-      <Settings
+      {!readOnly && <Settings
         {...{ host, prefs, update, extras, organize }}
         feeds={feedsList}
         imported={() => {
           go("all");
-          refresh();
+          if (host.cloud) reload();
+          else refresh();
         }}
-      />
+      />}
       {extras?.dialogs}
     </div>
   );

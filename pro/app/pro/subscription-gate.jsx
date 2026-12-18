@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { plans as billingPlans } from "../../lib/plans.js";
 
 export default function SubscriptionGate({ children, plans }) {
   const [screen, setScreen] = useState("checking");
@@ -36,7 +37,7 @@ export default function SubscriptionGate({ children, plans }) {
           }
           return;
         }
-        if (plan !== "monthly" && plan !== "yearly") {
+        if (!billingPlans.some(option => option.id === plan)) {
           setScreen("plans");
           return;
         }

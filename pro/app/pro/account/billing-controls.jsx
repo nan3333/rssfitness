@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { tiers } from "../../../lib/plans.js";
 
 function subscribed(account) {
   return ["trialing", "active", "grace"].includes(account.status);
@@ -48,11 +49,13 @@ export default function BillingControls({ configured }) {
   if (!account)
     return <p role="status">{message || "Checking subscription…"}</p>;
   const active = subscribed(account);
+  const plan = tiers[account.tier] ?? tiers.pro;
   return (
     <div className="billingControls">
       <p>
         Plan status: <strong>{account?.status || "Loading…"}</strong>
       </p>
+      {active && <p>{plan.name} · Up to {plan.feedLimit} active feeds</p>}
       {account?.currentPeriodEnd && (
         <p className="muted">
           Current period ends{" "}

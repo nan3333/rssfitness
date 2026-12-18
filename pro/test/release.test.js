@@ -2,7 +2,7 @@ import {GET as landing} from "../app/pages-origin/[...path]/route.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { refreshMinutes } from "../worker/schedule.js";
-import { isEntitled, subscriptionState } from "../lib/server/entitlements.js";
+import { isEntitled, subscriptionState, configuredPrices, checkoutPrice } from "../lib/server/entitlements.js";
 import { GET } from "../app/api/cron/collect/route.js";
 
 test("subscription status is tied to a configured plan and non-expired period", () => {
@@ -12,8 +12,8 @@ test("subscription status is tied to a configured plan and non-expired period", 
       data: [{ price: { id: "price_example" }, current_period_end: 100 }],
     },
   };
-  assert.equal(subscriptionState(sub, ["other"]).status, "canceled");
-  const { status, period } = subscriptionState(sub, ["price_example"]);
+  assert.equal(subscriptionState(sub, new Map()).status, "canceled");
+  const { status, period } = subscriptionState(sub, configuredPrices({ STRIPE_PRICE_MONTHLY: "price_example" }));
   assert.equal(isEntitled({ status, current_period_end: period }, 50000), true);
   assert.equal(
     isEntitled({ status, current_period_end: period }, 100000),
@@ -23,6 +23,25 @@ test("subscription status is tied to a configured plan and non-expired period", 
     isEntitled({ status: "grace", current_period_end: period }, 120000),
     false,
   );
+});
+test("checkout and webhooks agree on both intervals and reject unconfigured prices", () => {
+  const env = {
+    STRIPE_PRICE_MONTHLY: "price_a", STRIPE_PRICE_YEARLY: "price_b",
+    STRIPE_PRICE_PLUS_MONTHLY: "price_c", STRIPE_PRICE_PLUS_YEARLY: "price_d",
+  };
+  const prices = configuredPrices(env);
+  for (const [plan, price, tier] of [
+    ["monthly", "price_a", "pro"], ["yearly", "price_b", "pro"],
+    ["plus-monthly", "price_c", "plus"], ["plus-yearly", "price_d", "plus"],
+  ]) {
+    assert.equal(checkoutPrice(plan, env), price);
+    const current = { status: "active", current_period_end: 100, items: { data: [{ price: { id: price } }] } };
+    assert.equal(subscriptionState(current, prices).tier, tier);
+    assert.equal(subscriptionState(current, configuredPrices({})).status, "canceled");
+  }
+  assert.equal(checkoutPrice("price_c", env), undefined);
+  assert.equal(checkoutPrice("plus-monthly", {}), undefined);
+  assert.throws(() => configuredPrices({ ...env, STRIPE_PRICE_PLUS_YEARLY: "price_a" }));
 });
 test("cron fails closed and intervals are bounded", async () => {
   delete process.env.CRON_SECRET;

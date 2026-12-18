@@ -8,6 +8,7 @@ export async function GET() {
     const { accountId } = await requireClerkAccount();
     const row = await membership(accountId);
     return json({
+      tier: row?.tier,
       status: isEntitled(row) ? row.status : "inactive",
       currentPeriodEnd: row?.current_period_end || null,
       hasCustomer: Boolean(row?.stripe_customer_id),

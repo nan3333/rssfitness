@@ -113,6 +113,7 @@ async function reviewLocal({ url, automatic = false } = {}) {
   }
   window.dispatchEvent(new CustomEvent("rss-pro-review", { detail: {
     feeds, single: Boolean(url),
+    feedLimit: await db.getProFeedLimit(session.accountId),
     existingCount: remote.length,
     existingPrivate: remote.filter((feed) => feed.pro.kind === "private").length,
     accountId: session.accountId,

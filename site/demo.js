@@ -56,78 +56,106 @@ const stories = [
     <p>The caption reads simply, <em>New shelving, west wall.</em></p>`,
   ],
 ];
-let view = "All items",
-  open = -1,
-  only = false;
-const read = new Set([5]),
-  stars = new Set([1]),
-  $ = (s) => document.querySelector(s);
-function render() {
-  const rows = stories
-    .map((s, i) => i)
-    .filter(
-      (i) =>
-        view === "All items" ||
-        view === stories[i][0] ||
-        (view === "Starred" && stars.has(i)),
-    );
-  $(".tools strong").textContent = view;
-  $("small").textContent = rows.filter((i) => !read.has(i)).length + " unread";
-  $("b").textContent = stories.length - read.size;
-  $("#unread").setAttribute("aria-pressed", only);
-  for (const b of document.querySelectorAll("aside button")) {
-    b.classList.toggle("active", b.dataset.view === view);
-    b.onclick = () => {
-      view = b.dataset.view;
-      open = -1;
+customElements.define(
+  "sample-inbox",
+  class extends HTMLElement {
+    connectedCallback() {
+      if (this.childElementCount) return;
+      this.innerHTML = `<div class="panel">
+          <aside>
+            <button class="active" data-view="All items">
+              All items <b>5</b></button
+            ><button data-view="Starred">☆ &nbsp;Starred</button>
+            <h4>Subscriptions</h4>
+            <button data-view="Design">Design</button
+            ><button data-view="Science">Science</button
+            ><button data-view="Culture">Culture</button>
+          </aside>
+          <div class="inbox">
+            <div class="tools">
+              <strong>All items</strong><small>5 unread</small
+              ><button id="unread" aria-pressed="false">Unread only</button
+              ><button id="all">Mark all read</button>
+            </div>
+            <div id="items"></div>
+          </div>
+        </div>`;
+      let view = "All items",
+        open = -1,
+        only = false;
+      const read = new Set([5]),
+        stars = new Set([1]),
+        $ = (s) => this.querySelector(s);
+      const render = () => {
+        const rows = stories
+          .map((s, i) => i)
+          .filter(
+            (i) =>
+              view === "All items" ||
+              view === stories[i][0] ||
+              (view === "Starred" && stars.has(i)),
+          );
+        $(".tools strong").textContent = view;
+        $("small").textContent =
+          rows.filter((i) => !read.has(i)).length + " unread";
+        $("b").textContent = stories.length - read.size;
+        $("#unread").setAttribute("aria-pressed", only);
+        for (const b of this.querySelectorAll("aside button")) {
+          b.classList.toggle("active", b.dataset.view === view);
+          b.onclick = () => {
+            view = b.dataset.view;
+            open = -1;
+            render();
+          };
+        }
+        $("#all").onclick = () => {
+          rows.forEach((i) => read.add(i));
+          open = -1;
+          render();
+        };
+        $("#unread").onclick = () => {
+          only = !only;
+          open = -1;
+          render();
+        };
+        $("#items").replaceChildren();
+        for (const i of rows) {
+          if (only && read.has(i) && i !== open) continue;
+          const [, feed, title, time, body] = stories[i],
+            a = document.createElement("article");
+          if (read.has(i)) a.className = "read";
+          a.innerHTML =
+            '<button class="star" aria-label="Star ' +
+            title +
+            '" aria-pressed="' +
+            stars.has(i) +
+            '">' +
+            (stars.has(i) ? "★" : "☆") +
+            '</button><button class="story" aria-expanded="' +
+            (i === open) +
+            '"><span>' +
+            feed +
+            "</span><span>" +
+            title +
+            "</span><time>" +
+            time +
+            "</time></button>" +
+            (i === open ? '<div class="sampleBody">' + body + "</div>" : "");
+          a.firstChild.onclick = () => {
+            stars.has(i) ? stars.delete(i) : stars.add(i);
+            render();
+          };
+          a.children[1].onclick = () => {
+            read.add(i);
+            open = i === open ? -1 : i;
+            render();
+          };
+          $("#items").append(a);
+        }
+        if (!$("#items").childElementCount)
+          $("#items").innerHTML = "<p>No matching stories.</p>";
+      };
       render();
-    };
-  }
-  $("#all").onclick = () => {
-    rows.forEach((i) => read.add(i));
-    open = -1;
-    render();
-  };
-  $("#unread").onclick = () => {
-    only = !only;
-    open = -1;
-    render();
-  };
-  $("#items").replaceChildren();
-  for (const i of rows) {
-    if (only && read.has(i) && i !== open) continue;
-    const [, feed, title, time, body] = stories[i],
-      a = document.createElement("article");
-    if (read.has(i)) a.className = "read";
-    a.innerHTML =
-      '<button class="star" aria-label="Star ' +
-      title +
-      '" aria-pressed="' +
-      stars.has(i) +
-      '">' +
-      (stars.has(i) ? "★" : "☆") +
-      '</button><button class="story" aria-expanded="' +
-      (i === open) +
-      '"><span>' +
-      feed +
-      "</span><span>" +
-      title +
-      "</span><time>" +
-      time +
-      "</time></button>" +
-      (i === open ? '<div class="sampleBody">' + body + "</div>" : "");
-    a.firstChild.onclick = () => {
-      stars.has(i) ? stars.delete(i) : stars.add(i);
-      render();
-    };
-    a.children[1].onclick = () => {
-      read.add(i);
-      open = i === open ? -1 : i;
-      render();
-    };
-    $("#items").append(a);
-  }
-  if (!$("#items").childElementCount)
-    $("#items").innerHTML = "<p>No matching stories.</p>";
-}
-render();
+    }
+  },
+);

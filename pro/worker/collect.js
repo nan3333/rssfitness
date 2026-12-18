@@ -8,7 +8,7 @@ import { refreshMinutes } from "./schedule.js";
 const codeWhitelist = new Set([
   "FEED_DESTINATION_BLOCKED", "FEED_TIMEOUT", "FEED_TOO_LARGE",
   "FEED_REDIRECT_LIMIT", "CROSS_ORIGIN_FEED_REDIRECT", "FEED_HTTP_ERROR",
-  "COMPRESSED_FEED_UNSUPPORTED", "INVALID_FEED_URL", "HTTPS_FEED_REQUIRED",
+  "COMPRESSED_FEED_UNSUPPORTED", "FEED_DECODE_FAILED", "INVALID_FEED_URL", "HTTPS_FEED_REQUIRED",
   "FEED_DNS_FAILED", "FEED_CONNECTION_FAILED", "FEED_TLS_FAILED", "FEED_PARSE_FAILED",
 ]);
 function errorCodes(error) {
@@ -40,13 +40,14 @@ const safeDiagnostic = (error) => {
 
 // The worker can enumerate jobs, but RLS requires a tenant before reading feeds.
 // In a shared test DB, only lease the jobs belonging to this deployment.
-export async function claimPrivateJobs(client) {
+export async function claimPrivateJobs(client, target) {
   const shared = feedScope() !== "production";
   const candidates = await client.query(
     `SELECT account_id, feed_id FROM private_feed_jobs
      WHERE available_at <= now() AND (lease_until IS NULL OR lease_until < now())
+       ${target ? "AND account_id=$2 AND feed_id=ANY($3::uuid[])" : ""}
      ORDER BY available_at LIMIT $1 FOR UPDATE SKIP LOCKED`,
-    [shared ? 128 : 4],
+    target ? [4, target.accountId, target.ids] : [shared ? 128 : 4],
   );
   const jobs = [];
   for (const row of candidates.rows) {
@@ -65,23 +66,22 @@ export async function claimPrivateJobs(client) {
   return jobs;
 }
 
-async function claim() {
-  return workerTransaction(async (client) => {
-    const publicJobs = await client.query(
-      `SELECT f.id FROM public_feed_jobs j JOIN public_feeds f ON f.id = j.feed_id
-       JOIN public_feed_active_counts c ON c.feed_id = f.id AND c.active_count > 0
-       WHERE j.available_at <= now() AND (j.lease_until IS NULL OR j.lease_until < now())
-       ORDER BY j.available_at FOR UPDATE OF j SKIP LOCKED LIMIT 4`,
-    );
-    for (const row of publicJobs.rows)
-      await client.query("UPDATE public_feed_jobs SET lease_until = now() + interval '3 minutes', attempts = attempts + 1 WHERE feed_id = $1", [row.id]);
+async function claimJobs(client, target) {
+  const publicJobs = await client.query(
+    `SELECT f.id FROM public_feed_jobs j JOIN public_feeds f ON f.id = j.feed_id
+     JOIN public_feed_active_counts c ON c.feed_id = f.id AND c.active_count > 0
+     WHERE j.available_at <= now() AND (j.lease_until IS NULL OR j.lease_until < now())
+       ${target ? "AND j.feed_id=ANY($1::uuid[])" : ""}
+     ORDER BY j.available_at FOR UPDATE OF j SKIP LOCKED LIMIT 4`,
+    target ? [target.ids] : [],
+  );
+  for (const row of publicJobs.rows)
+    await client.query("UPDATE public_feed_jobs SET lease_until = now() + interval '3 minutes', attempts = attempts + 1 WHERE feed_id = $1", [row.id]);
 
-    const privateJobs = await claimPrivateJobs(client);
-    return {
-      public: publicJobs.rows.map((row) => row.id),
-      private: privateJobs,
-    };
-  });
+  return {
+    public: publicJobs.rows.map((row) => row.id),
+    private: await claimPrivateJobs(client, target),
+  };
 }
 
 import { saveEntries } from "./entries.js";
@@ -90,7 +90,7 @@ async function collectPrivate(job) {
   const feed = await workerTransaction(async (client) => {
     const result = await client.query(
       `SELECT encrypted_url, encrypted_auth, wrapped_data_key, kms_key_id,
-              etag, last_modified, display_title, next_check_at > now() AS early_refresh
+              etag, last_modified, source_title, next_check_at > now() AS early_refresh
        FROM private_feeds WHERE account_id = $1 AND id = $2 AND removed_at IS NULL`,
       [job.account_id, job.feed_id],
     );
@@ -112,7 +112,7 @@ async function collectPrivate(job) {
     stage = "fetch";
     // An early manual refresh must reparse unchanged posts too, so newly
     // supported enclosures and renewed media links reach existing libraries.
-    const data = await fetchAndParseFeed(values.url, values.auth, feed.early_refresh ? {} : {
+    const data = await fetchAndParseFeed(values.url, values.auth, feed.early_refresh || !feed.source_title ? {} : {
       etag: feed.etag, lastModified: feed.last_modified,
     });
     stage = "store";
@@ -123,9 +123,11 @@ async function collectPrivate(job) {
         `UPDATE private_feeds SET etag = CASE WHEN $6 THEN COALESCE($3, etag) END,
           last_modified = CASE WHEN $6 THEN COALESCE($4, last_modified) END, checked_at = now(),
           next_check_at = now() + make_interval(mins => $5), failures = 0,
+          source_title = COALESCE($7, source_title),
           last_error_code = CASE WHEN NOT $6 THEN 'STORAGE_LIMIT' END
          WHERE account_id = $1 AND id = $2`,
-        [job.account_id, job.feed_id, data.etag || null, data.lastModified || null,refreshMinutes(),stored],
+        [job.account_id, job.feed_id, data.etag || null, data.lastModified || null,refreshMinutes(),stored,
+          data.title?.trim().slice(0, 200) || null],
       );
       await client.query(
         `UPDATE private_feed_jobs SET available_at = now() + make_interval(mins => $3), attempts = 0,
@@ -155,7 +157,7 @@ async function collectPrivate(job) {
 async function collectPublic(feedId) {
   const feed = await workerTransaction(async (client) => {
     const result = await client.query(
-      "SELECT normalized_url, etag, last_modified, next_check_at > now() AS early_refresh FROM public_feeds WHERE id = $1",
+      "SELECT normalized_url, title, etag, last_modified, next_check_at > now() AS early_refresh FROM public_feeds WHERE id = $1",
       [feedId],
     );
     return result.rows[0] || null;
@@ -163,7 +165,7 @@ async function collectPublic(feedId) {
   if (!feed) return;
   let stage = "fetch";
   try {
-    const data = await fetchAndParseFeed(feed.normalized_url, null, feed.early_refresh ? {} : {
+    const data = await fetchAndParseFeed(feed.normalized_url, null, feed.early_refresh || !feed.title ? {} : {
       etag: feed.etag, lastModified: feed.last_modified,
     }, { privateFeed: false });
     stage = "store";
@@ -171,11 +173,12 @@ async function collectPublic(feedId) {
       if (!data.notModified)
         await saveEntries(client, null, feedId, data.items || [], false);
       await client.query(
-        `UPDATE public_feeds SET etag = COALESCE($2, etag),
+        `UPDATE public_feeds SET title = COALESCE($5, title), etag = COALESCE($2, etag),
           last_modified = COALESCE($3, last_modified), checked_at = now(),
           next_check_at = now() + make_interval(mins => $4), failures = 0, last_error_code = NULL
          WHERE id = $1`,
-        [feedId, data.etag || null, data.lastModified || null,refreshMinutes()],
+        [feedId, data.etag || null, data.lastModified || null,refreshMinutes(),
+          data.title?.trim().slice(0, 200) || null],
       );
       await client.query(
         "UPDATE public_feed_jobs SET available_at = now() + make_interval(mins => $2), attempts = 0, lease_until = NULL WHERE feed_id = $1",
@@ -204,11 +207,23 @@ async function collectPublic(feedId) {
   }
 }
 
-export async function collectBatch() {
-  const jobs = await claim();
+export async function collectBatch(target) {
+  const jobs = await workerTransaction(client => claimJobs(client, target));
   await Promise.all([
     ...jobs.public.map((id) => collectPublic(id)),
     ...jobs.private.map((job) => collectPrivate(job)),
   ]);
   return jobs.public.length + jobs.private.length;
+}
+
+// Only claim due jobs. Cron and post-response collection share the same leases.
+export async function collectDue(target) {
+  let count = 0;
+  const deadline = Date.now() + 45000;
+  for (let batch = 0; batch < 10 && Date.now() < deadline; batch++) {
+    const claimed = await collectBatch(target);
+    count += claimed;
+    if (!claimed || (target && count >= target.ids.length)) break;
+  }
+  return count;
 }

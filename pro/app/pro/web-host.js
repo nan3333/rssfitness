@@ -19,6 +19,8 @@ async function request(path, body, method = body ? "POST" : "GET") {
     throw Error(
       "Your Pro subscription needs attention. Reload to choose a plan or open Account and billing to update payment details.",
     );
+  if (data.error === "FEED_LIMIT_REACHED")
+    throw Error("This would exceed your plan’s feed limit. Remove a feed or change your plan.");
   if (!response.ok) throw Error(data.error || "Pro request failed.");
   return data;
 }
@@ -38,11 +40,30 @@ const endpoint = (feed) => "feeds/" + feed.pro.kind + "/" + feed.pro.feedId;
 const prefKey = (feed) => "rssfitness:" + feed.pro.accountId + ":" + feed.url;
 
 export function webHost() {
-  let reload, timer;
+  let reload, timer, generation = 0, refreshAfter = 0;
   const revisions = new Map();
-  function followUp() {
+  const unavailable = new Map();
+  function watchCollection(feeds, version) {
+    if (version !== generation) return;
     clearTimeout(timer);
-    timer = setTimeout(() => reload?.(), 6000);
+    const waiting = feeds.filter(f => f.pending).map(f => f.feed_id);
+    if (!waiting.length || !reload) return;
+    const deadline = Date.now() + 360000;
+    let delay = 1000;
+    async function check() {
+      if (version !== generation || document.hidden) return;
+      try {
+        const { pending } = await request("library?pending=1");
+        if (version !== generation) return;
+        if (waiting.some(id => !pending.includes(id))) return reload?.();
+      } catch {
+        // A transient status failure shouldn't replace the visible library.
+      }
+      delay = Math.min(delay * 2, 15000);
+      if (version === generation && Date.now() < deadline)
+        timer = setTimeout(check, delay);
+    }
+    timer = setTimeout(check, delay);
   }
   return {
     cloud: true,
@@ -52,15 +73,19 @@ export function webHost() {
       reload = refresh;
       window.addEventListener("focus", refresh);
       return () => {
+        generation++;
         clearTimeout(timer);
         reload = null;
         window.removeEventListener("focus", refresh);
       };
     },
     async list() {
+      const version = ++generation;
       const library = await readLibrary((cursor) =>
         request("library?cursor=" + encodeURIComponent(cursor)),
       );
+      this.feedLimit = library.feedLimit ?? 100;
+      watchCollection(library.feeds, version);
       const feeds = normalizeLibrary(library, library.accountId);
       for (const feed of feeds) {
         const settings = JSON.parse(
@@ -78,11 +103,18 @@ export function webHost() {
     },
     defaultPhotos: () => "ask",
     content: cache.content,
-    async extract(feed, item) {
-      const { html, base } = await request("library/article", {
+    async extract(feed, item, automatic) {
+      const key = feed.url + ":" + item.id;
+      if (automatic && unavailable.get(key) > Date.now()) return { unavailable: true };
+      const { html, base, available } = await request("library/article", {
         feedId: feed.pro.feedId,
         itemId: item.id,
       });
+      if (available === false) {
+        unavailable.set(key, Date.now() + 600000);
+        return { unavailable: true };
+      }
+      unavailable.delete(key);
       const full = extractHtml(html, base);
       try {
         await cache.save(feed, item, full);
@@ -112,9 +144,12 @@ export function webHost() {
       }
     },
     async refresh() {
-      const { queued } = await request("library/refresh", {});
-      followUp();
-      return "Refresh queued for " + queued + " feeds.";
+      const recent = "Refresh already requested. You can refresh once a minute.";
+      if (Date.now() < refreshAfter) return recent;
+      const { queued, alreadyRequested } = await request("library/refresh", {});
+      if (alreadyRequested) return recent;
+      refreshAfter = Date.now() + 60000;
+      return queued ? `Refreshing ${queued} ${queued === 1 ? "feed" : "feeds"}…` : "No new refreshes needed.";
     },
     async subscribe(data) {
       if (data.kind === "private") {
@@ -134,11 +169,9 @@ export function webHost() {
           folder: data.folder,
           auth,
         });
-        followUp();
         return "pro:private:" + id;
       }
       const result = await importPublic([data]);
-      followUp();
       return "pro:public:" + result.feeds[0].feedId;
     },
     organize(before, after) {
@@ -152,7 +185,7 @@ export function webHost() {
       const { id } = await request("feeds/private", {
         url: replacement || feed.sourceUrl,
         publicFeedId: feed.pro.feedId,
-        title: feed.title,
+        title: feed.pro.displayTitle,
         folder: feed.folder,
       });
       return "pro:private:" + id;

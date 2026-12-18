@@ -37,6 +37,9 @@ try {
   for (const [status, plan, expected, query] of [
     ["inactive", "monthly", ["monthly"]],
     ["inactive", "yearly", ["yearly"]],
+    ["inactive", "plus-monthly", ["plus-monthly"]],
+    ["inactive", "plus-yearly", ["plus-yearly"]],
+    ["active", "plus-yearly", []],
     ["active", "monthly", []],
     ["inactive", "", []],
     ["active", "", []],

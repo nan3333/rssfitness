@@ -55,6 +55,11 @@ try {
     "/style.css",
     "/privacy.html",
     "/browsers/chrome.png",
+    "/demo",
+    "/samples/blue-hour.svg",
+    "/samples/last-train.mp3",
+    "/samples/wave.mp4",
+    "/samples/wave.webm",
     "/pro",
     "/pro/account",
     "/pro/sign-out",
@@ -68,6 +73,10 @@ try {
   assert.ok([401, 503].includes((await get("/api/v1/library")).status));
   assert.equal((await get("/.env.local")).status, 404);
   console.log("Landing, Pro, static assets and unauthenticated checks passed.");
+  if (process.argv.includes("--demo")) {
+    const { checkDemo } = await import("../../tests/demo.js");
+    await checkDemo("http://127.0.0.1:" + port);
+  }
 } finally {
   server.kill();
 }

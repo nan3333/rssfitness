@@ -1,5 +1,6 @@
 import { feedKeyring } from "../lib/server/private-secrets.js";
 import { refreshMinutes } from "../worker/schedule.js";
+import { plans } from "../lib/plans.js";
 const env = process.env;
 const issues = [];
 for (const k of [
@@ -11,8 +12,7 @@ for (const k of [
   "FEED_KEYRING",
   "STRIPE_SECRET_KEY",
   "STRIPE_WEBHOOK_SECRET",
-  "STRIPE_PRICE_MONTHLY",
-  "STRIPE_PRICE_YEARLY",
+  ...plans.map(plan => plan.env),
   "CRON_SECRET",
 ])
   if (!env[k]?.trim()) issues.push("Missing " + k);
@@ -24,6 +24,8 @@ try {
 if (env.LOCAL_FEED_KEY || env.MIGRATION_DATABASE_URL)
   issues.push("Remove development or owner credentials from runtime");
 if (env.CRON_SECRET?.length < 32) issues.push("Use a longer CRON_SECRET");
+if (env.STRIPE_PORTAL_CONFIGURATION && !/^bpc_[a-zA-Z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION.trim()))
+  issues.push("Invalid Stripe portal configuration ID");
 if (
   env.PAGES_ORIGIN &&
   !/^https:\/\/[a-z0-9-]+\.github\.io\/(?:[a-z0-9._-]+\/)?$/i.test(
@@ -50,7 +52,7 @@ try {
 } catch {
   issues.push("Invalid deployment URL");
 }
-if (env.STRIPE_PRICE_MONTHLY === env.STRIPE_PRICE_YEARLY)
+if (new Set(plans.map(plan => env[plan.env])).size !== plans.length)
   issues.push("Use distinct Stripe prices");
 if (
   process.argv.includes("--live") &&

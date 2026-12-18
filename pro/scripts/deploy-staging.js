@@ -1,4 +1,5 @@
 import { stagingFiles } from "./staging-files.js";
+import { randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
 const { VERCEL_TOKEN, VERCEL_TEAM_ID, STAGING_APP_ID, STAGING_JOBS_ID } = process.env;
@@ -33,9 +34,13 @@ for (const { name, id, jobs } of projects) {
     throw Error("Unexpected project or protection level for " + name);
 }
 
+// Only this pair of staging deployments can request an immediate collection.
+// The web project never receives the worker database login or cron secret.
+const dispatchToken = randomBytes(32).toString("hex");
 for (const { name, id, jobs, target } of projects) {
   const created = await api("Deploy " + name, "/v13/deployments", {
     name, project: id, target, ...stagingFiles(jobs),
+    env: { STAGING_COLLECTION_TOKEN: dispatchToken },
     meta: { stagingCommit: process.env.GITHUB_SHA },
   });
   if (!created.id || created.target !== target) throw Error("Unexpected Vercel target");

@@ -220,8 +220,12 @@ export function proFeedMap(accountId, sourceUrl) {
 export function removeProSource(accountId, sourceUrl) {
   return transact((_, tx) => tx.objectStore("proCache").delete([accountId, "source", sourceUrl]));
 }
+export async function getProFeedLimit(accountId) {
+  return (await transact((_, tx) => tx.objectStore("proSync").get("limit:" + accountId), "readonly")).result ?? 100;
+}
 export function replaceProLibrary(accountId, library) {
   return transact((_, tx) => {
+    tx.objectStore("proSync").put(library.feedLimit ?? 100, "limit:" + accountId);
     const cache = tx.objectStore("proCache");
     const range = IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"], false, false);
     const previous = cache.getAll(range);

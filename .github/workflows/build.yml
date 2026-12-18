@@ -34,6 +34,7 @@ jobs:
       - run: node --test tests/core.test.js tests/sidebar.test.js
       - run: npx --no-install playwright install --with-deps chromium
       - run: node tests/pro-checkout.js
+      - run: node tests/pro-reader.js
       - run: node tests/pro-import.js
       - run: node store/prepare.js
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

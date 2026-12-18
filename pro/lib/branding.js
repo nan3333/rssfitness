@@ -4,7 +4,7 @@ const cream = "#fffaf6";
 const ink = "#241d1b";
 
 export const checkoutBranding = {
-  display_name: "RSS fitness Pro",
+  display_name: "RSS fitness",
   background_color: cream,
   button_color: orange,
   border_style: "rounded",

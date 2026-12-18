@@ -4,6 +4,7 @@ import { Show, SignInButton, SignUpButton, useAuth, useClerk, useUser } from "@c
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { plans, tiers } from "../../lib/plans.js";
 import { clerkAppearance } from "../../lib/branding.js";
 import { useReaderDarkMode } from "../../../src/reader-theme.jsx";
 import { ReaderAccount } from "../../../src/reader-header.js";
@@ -15,12 +16,12 @@ export function ProSignIn({ children, className, destination = "/pro" }) {
   </SignInButton>;
 }
 
-export function PlanChoices({ signedIn }) {
+export function PlanChoices({ signedIn, tier = "pro" }) {
   const appearance = clerkAppearance(useReaderDarkMode());
   return <div className="planChoices">
-    {["monthly", "yearly"].map(plan => {
+    {plans.filter(option => option.tier === tier).map(({ id: plan, interval }) => {
       const destination = "/pro?plan=" + plan;
-      const label = plan === "monthly" ? "Monthly · $2.99" : "Yearly · $29.99";
+      const label = (interval === "monthly" ? "Monthly" : "Yearly") + " · $" + tiers[tier][interval];
       return signedIn
         ? <a className="cta" key={plan} href={destination}>{label}</a>
         : <SignUpButton key={plan} mode="modal" appearance={appearance} forceRedirectUrl={destination}

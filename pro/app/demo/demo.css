@@ -1,0 +1,32 @@
+.demoLinks {
+  display: flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: clamp(10px, 2vw, 26px);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.demoLinks span {
+  color: var(--muted);
+  font-weight: 400;
+}
+.demoLinks a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.demoLinks a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .demoLinks {
+    flex: 1 0 auto;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  .demoLinks a:first-of-type {
+    display: none;
+  }
+}

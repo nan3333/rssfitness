@@ -81,17 +81,14 @@ export async function POST(request) {
         const owner = typeof current.customer === "string" ? current.customer : current.customer?.id;
         if (owner !== customerId || current.livemode !== event.livemode)
           throw new Error("SUBSCRIPTION_CUSTOMER_MISMATCH");
-        const { period, status } = subscriptionState(current, [
-          process.env.STRIPE_PRICE_MONTHLY,
-          process.env.STRIPE_PRICE_YEARLY,
-        ]);
+        const { period, status, tier } = subscriptionState(current);
         const updated = await client.query(
-          `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end)
-         VALUES ($1, $2, $3, $4)
+          `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end, tier)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (stripe_subscription_id) DO UPDATE SET
-           status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end, updated_at = now()
+           tier = EXCLUDED.tier, status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end, updated_at = now()
          WHERE billing_subscriptions.account_id = EXCLUDED.account_id`,
-          [subscriptionId, accountId, status, period],
+          [subscriptionId, accountId, status, period, tier],
         );
         if (!updated.rowCount)
           throw new Error("BILLING_SUBSCRIPTION_OWNERSHIP_CONFLICT");
