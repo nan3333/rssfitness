@@ -15,7 +15,9 @@ export async function POST(request) {
     if (!priceId) return json({ error: "BILLING_PLAN_UNAVAILABLE" }, 400);
 
     const account=await membership(accountId);
-    if(isEntitled(account))return json({error:"Use Manage billing to change your current subscription."},409);
+    // An overdue subscription can still recover through Stripe retries.
+    if(isEntitled(account) || account?.payment_due)
+      return json({error:"Use Manage billing to update your current subscription."},409);
     const stripe=stripeClient();
     let customerId=account?.stripe_customer_id;
     if (!customerId) {

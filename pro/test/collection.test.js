@@ -10,7 +10,7 @@ import pg from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { migrate } from "../db/migrate.js";
-import { POST } from "../app/api/cron/collect/route.js";
+import { GET, POST } from "../app/api/cron/collect/route.js";
 import { libraryFeeds } from "../lib/server/library.js";
 import { encryptPrivateValues } from "../lib/server/private-secrets.js";
 import { articleContent } from "../lib/server/safe-feed-fetch.js";
@@ -40,6 +40,7 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
   const enc = await encryptPrivateValues(account, priv, "https://news.test/private", null);
   await db.exec(`SET ROLE pro_app; SET app.account_id='${account}';
     INSERT INTO accounts(id) VALUES ('${account}');
+    INSERT INTO entitlements(account_id,status,current_period_end) VALUES ('${account}','active',now()+interval '1 day');
     INSERT INTO public_feeds(id,normalized_url,etag)
       VALUES ('${pub}','https://news.test/rss','legacy'), ('${other}','https://news.test/other',NULL);
     INSERT INTO public_feed_memberships(account_id,feed_id)
@@ -83,6 +84,45 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
   await db.exec("UPDATE private_feeds SET display_title=''");
   assert.equal((await list()).find(f => f.pro.feedId === priv).title, "Private Atom");
   assert.equal((await db.query("SELECT title FROM public_entries")).rows[0].title, "Story");
+
+  // Simulate a late cancellation event. Expiry alone must stop both the
+  // authenticated manual dispatch and the scheduled worker before any fetch.
+  const second = randomUUID();
+  await db.exec(`
+    UPDATE entitlements SET current_period_end=now()-interval '1 second';
+    UPDATE private_feed_jobs SET available_at=now();
+    UPDATE public_feed_jobs SET available_at=now();
+    RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
+  await assert.rejects(db.query("SELECT * FROM entitlements"), { code: "42501" });
+  await assert.rejects(db.query("SELECT * FROM public_feed_memberships"), { code: "42501" });
+  process.env.CRON_SECRET = randomBytes(32).toString("hex");
+  const cron = async () => (await GET(new Request("https://jobs.test/api/cron/collect", {
+    headers: { authorization: "Bearer " + process.env.CRON_SECRET },
+  }))).json();
+  assert.deepEqual(await (await dispatch([pub, priv])).json(), { count: 0 });
+  assert.deepEqual(await cron(), { count: 0 });
+  assert.equal(upstream.mock.callCount(), 2);
+
+  // Only the shared source remains eligible through another user's grace.
+  await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${second}';
+    INSERT INTO accounts(id) VALUES ('${second}');
+    INSERT INTO entitlements(account_id,status,current_period_end) VALUES ('${second}','grace',now()+interval '1 hour');
+    INSERT INTO public_feed_memberships(account_id,feed_id) VALUES ('${second}','${pub}');
+    RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
+  assert.deepEqual(await cron(), { count: 1 });
+  assert.equal(upstream.mock.calls.at(-1).arguments[0].pathname, "/rss");
+  await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${second}';
+    UPDATE entitlements SET current_period_end=now();
+    UPDATE public_feed_jobs SET available_at=now();
+    RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
+  assert.deepEqual(await cron(), { count: 0 });
+  assert.equal(upstream.mock.callCount(), 3);
+  // Renewing resumes the existing jobs and retains the original private feed.
+  await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${account}';
+    UPDATE entitlements SET status='active',current_period_end=now()+interval '1 month';
+    RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
+  assert.deepEqual(await (await dispatch([priv])).json(), { count: 1 });
+  assert.equal(upstream.mock.calls.at(-1).arguments[0].pathname, "/private");
 });
 
 test("publisher responses are decoded within limits and unavailable articles fall back safely", async t => {

@@ -81,21 +81,24 @@ export async function POST(request) {
         const owner = typeof current.customer === "string" ? current.customer : current.customer?.id;
         if (owner !== customerId || current.livemode !== event.livemode)
           throw new Error("SUBSCRIPTION_CUSTOMER_MISMATCH");
-        const { period, status, tier } = subscriptionState(current);
+        const { period, status, tier, graceUntil } = subscriptionState(current);
         const updated = await client.query(
-          `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end, tier)
-         VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end, tier, grace_until)
+         VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (stripe_subscription_id) DO UPDATE SET
+           grace_until = CASE WHEN billing_subscriptions.status='past_due' AND EXCLUDED.status='past_due'
+             THEN least(billing_subscriptions.grace_until, EXCLUDED.grace_until)
+             ELSE EXCLUDED.grace_until END,
            tier = EXCLUDED.tier, status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end, updated_at = now()
          WHERE billing_subscriptions.account_id = EXCLUDED.account_id`,
-          [subscriptionId, accountId, status, period, tier],
+          [subscriptionId, accountId, status, period, tier, graceUntil],
         );
         if (!updated.rowCount)
           throw new Error("BILLING_SUBSCRIPTION_OWNERSHIP_CONFLICT");
         const active = await client.query(
-          `SELECT status, current_period_end FROM billing_subscriptions
+          `SELECT status, access_until AS current_period_end FROM billing_subscriptions
          WHERE account_id = $1 AND status IN ('active', 'trialing', 'past_due')
-         ORDER BY current_period_end DESC NULLS LAST`,
+         ORDER BY access_until DESC NULLS LAST, (status='past_due')`,
           [accountId],
         );
         const now = Date.now();
@@ -115,7 +118,7 @@ export async function POST(request) {
           : active.rows.length
             ? "expired"
             : "cancelled";
-        const periodEnd = entitled?.current_period_end || period;
+        const periodEnd = entitled?.current_period_end ?? active.rows[0]?.current_period_end ?? null;
         await client.query(
           `INSERT INTO entitlements (account_id, status, current_period_end)
          VALUES ($1, $2, $3)

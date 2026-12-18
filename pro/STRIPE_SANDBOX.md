@@ -85,6 +85,28 @@ These are the subscription lifecycle events the route processes. Copy that desti
 4. Open **Manage billing** and verify the customer portal opens, displays the subscription, and offers the options enabled in step 3.
 5. Cancel the test subscription in the portal. Check the Stripe Dashboard's webhook delivery and the app account status. With end-of-period cancellation, the subscription stays entitled until its period ends; use a test clock if you need to exercise renewal or period-end behavior without waiting.
 
+## Verify a month of access without waiting a month
+
+From the repository root run `node --test pro/test/cancellation.test.js`. This test signs synthetic Stripe events and runs the webhook against a migrated in-memory database. It checks the stored entitlement one millisecond before, exactly at and one day after the end, before delivering the cancellation event. It also checks duplicate deletion and a late update. The Stripe API response is simulated.
+
+For the automated [Stripe Test Clock](https://docs.stripe.com/billing/testing/test-clocks/api-advanced-usage) check, run this from the repository root with the dedicated sandbox test secret and all four prices configured.
+
+```sh
+node --env-file=pro/.env.local pro/scripts/test-billing-clocks.js
+```
+
+This is a real sandbox integration test. It checks the product metadata, currency, amount and interval, creates one new clock per interval and adds three disposable customers to each. Pro exercises scheduled cancellation and paid renewal. Pro Plus exercises a failed renewal, the exact seven-day cutoff and paying the overdue invoice. The script deletes its clocks and associated customers in cleanup. If interrupted, remove only the disposable RSS fitness renewal QA simulations from that run.
+
+The webhook processes Stripe events retrieved via the sandbox API and signed locally for replay. Subscription retrieval goes to Stripe. The app database is an ephemeral local instance. The test passes simulated time to the entitlement check because Stripe clocks do not change the application or database clock. It does not test hosted webhook delivery or Clerk sessions. Run `node --test pro/test/collection.test.js` to check scheduled and targeted collection against actual database time.
+
+For a separate test of the deployed webhook and both signed-in readers, use these steps. Leave existing customers and canceled subscriptions alone.
+
+1. Start a simulation at the current time with a **new** customer on the clock. Use a disposable app identity with no existing billing record. In the isolated test database, provision the same customer ID for that identity in both `billing_customers` and `stripe_customer_account_map` through an authorized fixture. Verify ownership in both directions. An unmapped event can receive HTTP 200 without changing access.
+2. Use a test payment method and create one subscription with a configured sandbox price for that customer. Verify a signed event reaches the staging jobs endpoint, account status becomes active and a signed-in library request succeeds. Check that there is only one active subscription.
+3. Schedule cancellation at period end. Verify the [updated event and later deletion](https://docs.stripe.com/billing/subscriptions/cancel), the paid-through timestamp and continued access before expiry. The account screen currently shows active until expiry. Check the cancellation schedule in Stripe.
+4. Advance the clock just past the end. Wait for the simulation to finish and the deletion delivery to succeed. Confirm the stored subscription is canceled, `/api/v1/billing/status` returns inactive, and both web and device requests to `/api/v1/library` return 402 with valid sessions. Reload the reader. Check the local inbox still works and there is no renewal charge. Check worker eligibility separately.
+5. Record only times, observed statuses and pass/fail. Clean up the isolated fixtures and simulation. Repeat with a renewing customer and a failed payment. The clock advances Stripe alone. The local test separately proves the application's time cutoff if delivery is delayed.
+
 ## Troubleshooting
 
 - **Checkout says billing is unavailable:** check `STRIPE_SECRET_KEY`, all four `STRIPE_PRICE_*` values, and `PUBLIC_APP_URL`; restart the app. Confirm the price IDs belong to the same sandbox as the key.

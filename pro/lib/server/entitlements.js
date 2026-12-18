@@ -29,10 +29,16 @@ export function subscriptionState(subscription, prices = configuredPrices()) {
     (i) => i.price?.id && prices.has(i.price.id),
   );
   const end = item?.current_period_end ?? subscription.current_period_end;
+  const start = item?.current_period_start ?? subscription.current_period_start;
   const period =
     item && Number.isFinite(end) ? new Date(end * 1000).toISOString() : null;
   return {
     period,
+    // Use the renewal boundary, never the delivery or retry time.
+    graceUntil: period && subscription.status === "past_due" &&
+      Number.isFinite(start) && start < end
+      ? new Date((start + 7 * 86400) * 1000).toISOString()
+      : null,
     status: period ? subscription.status : "canceled",
     tier: prices.get(item?.price.id)?.tier ?? "pro",
   };

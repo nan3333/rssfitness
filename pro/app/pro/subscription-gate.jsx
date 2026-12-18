@@ -27,6 +27,11 @@ export default function SubscriptionGate({ children, plans }) {
           return;
         }
         if (account.status !== "inactive") throw new Error();
+        if (account.paymentDue) {
+          setScreen("overdue");
+          setMessage("Your payment is overdue. Open billing to pay the outstanding invoice and resume sync.");
+          return;
+        }
         if (complete) {
           // Stripe can redirect before the subscription webhook arrives.
           setMessage("Confirming your subscription…");
@@ -74,6 +79,7 @@ export default function SubscriptionGate({ children, plans }) {
   if (screen === "plans") return plans;
   return <main className="shell narrow">
     <p role="status">{message}</p>
+    {screen === "overdue" && <a href="/pro/account">Account and billing</a>}
     {screen === "retry" && <button onClick={() => location.reload()}>Try again</button>}
   </main>;
 }

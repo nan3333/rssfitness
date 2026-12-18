@@ -6,7 +6,7 @@ import { tiers } from "../plans.js";
 const tierSql = `CASE WHEN EXISTS (
   SELECT 1 FROM billing_subscriptions
   WHERE account_id=$1 AND tier='plus' AND status IN ('active','trialing','past_due')
-    AND current_period_end > now()
+    AND access_until > now()
 ) THEN 'plus' ELSE 'pro' END`;
 
 // Called under the same account lock as the webhook and feed writes.
@@ -31,7 +31,9 @@ export async function membership(accountId) {
   const result = await transaction(
     (client) =>
       client.query(
-        `SELECT e.status,e.current_period_end,c.stripe_customer_id,${tierSql} AS tier
+        `SELECT e.status,e.current_period_end,c.stripe_customer_id,${tierSql} AS tier,
+          EXISTS (SELECT 1 FROM billing_subscriptions
+                  WHERE account_id=$1 AND status='past_due') AS payment_due
        FROM accounts a LEFT JOIN entitlements e ON e.account_id=a.id
        LEFT JOIN billing_customers c ON c.account_id=a.id WHERE a.id=$1`,
         [accountId],

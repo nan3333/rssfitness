@@ -4,10 +4,45 @@ import { libraryPage } from "../lib/server/library.js";
 import { readLibrary } from "../../src/library.js";
 import { saveEntries } from "../worker/entries.js";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { migrate } from "../db/migrate.js";
+
+test("migration bounds legacy grace with forced RLS and a non-superuser owner", async t => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  t.after(() => db.close());
+  const sql = name => readFileSync(new URL("../db/migrations/" + name + ".sql", import.meta.url), "utf8");
+  await db.exec(`CREATE EXTENSION pgcrypto;
+    CREATE ROLE pro_worker; CREATE ROLE billing_owner;
+    GRANT CREATE ON SCHEMA public TO billing_owner;
+    SET ROLE billing_owner`);
+  await db.exec(sql("0001_initial"));
+  await db.exec(sql("0004_pro_plus"));
+  const account = crypto.randomUUID();
+  const feed = crypto.randomUUID();
+  await db.exec(`SET app.account_id='${account}';
+    INSERT INTO accounts(id) VALUES ('${account}');
+    INSERT INTO public_feeds(id,normalized_url) VALUES ('${feed}','https://example.test/legacy');
+    INSERT INTO public_feed_memberships(account_id, feed_id) VALUES ('${account}','${feed}');
+    INSERT INTO billing_subscriptions(stripe_subscription_id,account_id,status,current_period_end,updated_at)
+      VALUES ('s1','${account}','past_due',now()+interval '1 year',now()-interval '8 days');
+    INSERT INTO entitlements(account_id,status,current_period_end)
+      VALUES ('${account}','grace',now()+interval '1 year');
+    RESET app.account_id`);
+  await db.exec(sql("0006_billing_collection"));
+  assert.equal((await db.query("SELECT status FROM entitlements")).rows[0].status, "expired");
+  const eligible = async () => (await db.query(
+    "SELECT can_collect_account($1) AS private, can_collect_public($2) AS shared", [account, feed],
+  )).rows[0];
+  await db.exec("RESET ROLE; SET ROLE pro_worker");
+  assert.deepEqual(await eligible(), { private: false, shared: false });
+  await db.exec(`RESET ROLE; SET ROLE billing_owner; SET app.account_id='${account}';
+    UPDATE entitlements SET status='active',current_period_end=now()+interval '1 day';
+    RESET app.account_id; RESET ROLE; SET ROLE pro_worker`);
+  assert.deepEqual(await eligible(), { private: true, shared: true });
+});
 
 test("fresh database, repeat run, tenant separation, worker grants and migration drift", async (t) => {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -31,6 +66,7 @@ test("fresh database, repeat run, tenant separation, worker grants and migration
     other = crypto.randomUUID();
   await db.exec(`SET ROLE pro_app; SET app.account_id='${id}';
  INSERT INTO accounts(id) VALUES ('${id}');
+ INSERT INTO entitlements(account_id,status,current_period_end) VALUES ('${id}','active',now()+interval '1 day');
  INSERT INTO folders(account_id,name) VALUES ('${id}','Books');`);
   assert.equal((await db.query("SELECT * FROM folders")).rows.length, 1);
   await db.exec(`SET app.account_id='${other}'`);

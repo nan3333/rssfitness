@@ -45,6 +45,7 @@ export async function claimPrivateJobs(client, target) {
   const candidates = await client.query(
     `SELECT account_id, feed_id FROM private_feed_jobs
      WHERE available_at <= now() AND (lease_until IS NULL OR lease_until < now())
+       AND public.can_collect_account(account_id)
        ${target ? "AND account_id=$2 AND feed_id=ANY($3::uuid[])" : ""}
      ORDER BY available_at LIMIT $1 FOR UPDATE SKIP LOCKED`,
     target ? [4, target.accountId, target.ids] : [shared ? 128 : 4],
@@ -71,6 +72,7 @@ async function claimJobs(client, target) {
     `SELECT f.id FROM public_feed_jobs j JOIN public_feeds f ON f.id = j.feed_id
      JOIN public_feed_active_counts c ON c.feed_id = f.id AND c.active_count > 0
      WHERE j.available_at <= now() AND (j.lease_until IS NULL OR j.lease_until < now())
+       AND public.can_collect_public(j.feed_id)
        ${target ? "AND j.feed_id=ANY($1::uuid[])" : ""}
      ORDER BY j.available_at FOR UPDATE OF j SKIP LOCKED LIMIT 4`,
     target ? [target.ids] : [],
@@ -91,7 +93,8 @@ async function collectPrivate(job) {
     const result = await client.query(
       `SELECT encrypted_url, encrypted_auth, wrapped_data_key, kms_key_id,
               etag, last_modified, source_title, next_check_at > now() AS early_refresh
-       FROM private_feeds WHERE account_id = $1 AND id = $2 AND removed_at IS NULL`,
+       FROM private_feeds WHERE account_id = $1 AND id = $2 AND removed_at IS NULL
+         AND public.can_collect_account(account_id)`,
       [job.account_id, job.feed_id],
     );
     return result.rows[0] || null;
@@ -157,7 +160,8 @@ async function collectPrivate(job) {
 async function collectPublic(feedId) {
   const feed = await workerTransaction(async (client) => {
     const result = await client.query(
-      "SELECT normalized_url, title, etag, last_modified, next_check_at > now() AS early_refresh FROM public_feeds WHERE id = $1",
+      `SELECT normalized_url, title, etag, last_modified, next_check_at > now() AS early_refresh
+       FROM public_feeds WHERE id = $1 AND public.can_collect_public(id)`,
       [feedId],
     );
     return result.rows[0] || null;

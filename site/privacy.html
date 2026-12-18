@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Privacy · RSS fitness</title>
     <link rel="canonical" href="https://rss.fitness/privacy.html" />
-    <meta name="description" content="How the free RSS fitness browser extension stores your subscriptions and articles, connects to publishers and handles site permissions." />
+    <meta name="description" content="How RSS fitness handles local reading, publisher requests, optional Pro sync, accounts and billing." />
     <link rel="icon" href="icon.png" />
     <script src="theme.js"></script>
     <link rel="stylesheet" href="style.css" />
@@ -18,7 +18,7 @@
     </header>
     <main class="policy">
       <h1>Privacy</h1>
-      <p>December 15, 2026 · Desktop extension and static website</p>
+      <p>December 18, 2026 · Desktop extension, website and optional Pro service</p>
       <p>
         RSS fitness works without an account. The extension has no analytics,
         ads or automatic cloud uploads of your free library. It does not
@@ -60,17 +60,37 @@
         or when images are set to On demand or Never load, the player waits
         until you choose Load YouTube video.
       </p>
-      <h2>Optional Pro import</h2>
+      <h2>Optional Pro accounts and billing</h2>
+      <p>
+        Pro and Pro Plus are paid services. Clerk handles web sign-in and
+        supplies your account identity and profile. When you connect the
+        extension, it sends your browser type and exchanges device codes
+        with RSS fitness. It stores device tokens, your display name and
+        an available profile image in your browser. These tokens authorize
+        sync. The extension does not read your sign-in password.
+      </p>
+      <p>
+        Stripe handles checkout and billing changes on its hosted pages.
+        We may send your verified email address to Stripe to create your
+        billing profile. We store customer and subscription identifiers,
+        plan, status and billing period to manage access. The extension
+        does not receive your card details. Our hosting and database
+        providers process requests and store service data on our behalf.
+      </p>
+      <h2>Optional Pro import and sync</h2>
       <p>
         Connecting to Pro downloads your account library. To import local
         feeds, choose them in the extension and confirm. It sends their
         addresses, titles, folder names, article identifiers, read status and
         stars to Pro. Pro collects articles from those feeds and syncs further
-        changes. Public feeds are shared across accounts. Private feed
+        changes, including folder order and reading state. The browser
+        can send queued changes when you reconnect. Public feed sources
+        and articles are shared across accounts. Private feed
         addresses and bearer tokens are encrypted for your account. The
         collector decrypts them when refreshing your feeds. Never provide a
-        publisher password. Downloaded full text stays
-        on your device. Signing out leaves your original local library in place.
+        publisher password. The web reader can request a public article
+        through our server. Extracted full text is cached on your device.
+        Signing out leaves your original local library in place.
       </p>
       <h2>Permissions and controls</h2>
       <p>
@@ -80,6 +100,13 @@
         until revoked in extension settings.
       </p>
       <h2>Pro storage and removal</h2>
+      <p>
+        When your paid access ends, Pro pauses private feed collection
+        and sync. A failed renewal allows up to seven days of access
+        from the renewal date while payment is overdue. A shared public
+        feed may keep updating for other active subscribers. Restoring
+        access lets collection resume.
+      </p>
       <p>
         Pro shares public articles across subscriptions. When a feed refreshes,
         cleanup can remove public articles older than 60 days unless someone

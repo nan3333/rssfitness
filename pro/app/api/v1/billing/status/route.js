@@ -11,6 +11,7 @@ export async function GET() {
       tier: row?.tier,
       status: isEntitled(row) ? row.status : "inactive",
       currentPeriodEnd: row?.current_period_end || null,
+      paymentDue: Boolean(row?.payment_due),
       hasCustomer: Boolean(row?.stripe_customer_id),
     });
   } catch (error) {

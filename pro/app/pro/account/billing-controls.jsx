@@ -56,7 +56,14 @@ export default function BillingControls({ configured }) {
         Plan status: <strong>{account?.status || "Loading…"}</strong>
       </p>
       {active && <p>{plan.name} · Up to {plan.feedLimit} active feeds</p>}
-      {account?.currentPeriodEnd && (
+      {account.status === "grace" ? (
+        <p role="status">
+          Your renewal payment failed. Pay the outstanding invoice by{" "}
+          {new Date(account.currentPeriodEnd).toLocaleString()} to keep Pro access and feed updates.
+        </p>
+      ) : account.paymentDue && !active ? (
+        <p role="status">Pro access and feed updates are paused. Use Manage billing to pay the outstanding invoice.</p>
+      ) : account?.currentPeriodEnd && (
         <p className="muted">
           Current period ends{" "}
           {new Date(account.currentPeriodEnd).toLocaleDateString()}.
@@ -67,7 +74,7 @@ export default function BillingControls({ configured }) {
           <a href="/pro">Open your library</a>
         </p>
       )}
-      {!active && <p><a href="/pro">Choose a Pro plan</a></p>}
+      {!active && !account.paymentDue && <p><a href="/pro">Choose a Pro plan</a></p>}
       {account.hasCustomer && (
         <button disabled={busy} onClick={openPortal}>
           Manage billing

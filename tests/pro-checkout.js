@@ -41,6 +41,8 @@ try {
     ["inactive", "plus-yearly", ["plus-yearly"]],
     ["active", "plus-yearly", []],
     ["active", "monthly", []],
+    ["grace", "monthly", []],
+    ["overdue", "plus-yearly", []],
     ["inactive", "", []],
     ["active", "", []],
     ["inactive", "unknown", []],
@@ -56,6 +58,8 @@ try {
         case "/pro":
           return route.fulfill({ contentType: "text/html", body: "<body></body>" });
         case "/api/v1/billing/status":
+          if (status === "overdue")
+            return route.fulfill({ json: { status: "inactive", paymentDue: true } });
           if (status === "pending") {
             const current = confirmed ? "active" : "inactive";
             if (current === "inactive") setTimeout(() => { confirmed = true; }, 500);
@@ -75,7 +79,8 @@ try {
     if (expected.length) {
       await page.waitForURL("https://preview.test/pro#checkout");
     } else {
-      await page.getByText(status === "active" || status === "pending" ? "Reader" : "Choose a plan").waitFor();
+      await page.getByText(status === "overdue" ? "Account and billing" :
+        ["active", "grace", "pending"].includes(status) ? "Reader" : "Choose a plan").waitFor();
     }
     if (status === "active" && !plan) {
       await page.evaluate(() => window.renderSession({ isLoaded: true, isSignedIn: false }));
