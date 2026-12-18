@@ -1,0 +1,60 @@
+name: Retire legacy staging credential
+on:
+  push:
+    branches: [codex/staging]
+    paths: [.github/workflows/retire-staging-token.yml]
+permissions: {}
+jobs:
+  retire:
+    if: github.repository == 'nan3333/rssfitness' && github.event.before == '07614a506ca84a865cf757fb89c882206052293b' && github.run_attempt == 1
+    environment: pro-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify legacy credential, revoke itself and confirm rejection
+        env:
+          LEGACY: ${{ secrets.VERCEL_TOKEN }}
+          TEAM: ${{ vars.VERCEL_TEAM_ID }}
+          APP: ${{ vars.STAGING_APP_ID }}
+          JOBS: ${{ vars.STAGING_JOBS_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {setTimeout as pause} from 'node:timers/promises';
+          const { LEGACY, TEAM, APP, JOBS } = process.env;
+          if (!LEGACY || !TEAM || !APP || !JOBS || APP === JOBS) throw Error('Missing configuration');
+          async function request(path, method = 'GET') {
+            return fetch('https://api.vercel.com' + path, {
+              method, redirect: 'error', signal: AbortSignal.timeout(15000),
+              headers: {Authorization: 'Bearer ' + LEGACY}
+            });
+          }
+          // Require this exact legacy credential, never either replacement.
+          const metadata = await request('/v5/user/tokens/current');
+          if (!metadata.ok) throw Error('Metadata unavailable: ' + metadata.status);
+          const {token} = await metadata.json();
+          if (!token?.id || !Number.isFinite(Number(token.createdAt)) ||
+              Math.abs(Number(token.createdAt) - Date.parse('2026-12-16T02:19:54Z')) > 15000 ||
+              (token.expiresAt && Math.abs(Number(token.expiresAt) - Date.parse('2027-12-16T08:19:54Z')) > 15000))
+            throw Error('Legacy token timestamps do not match the Vercel audit record');
+          const projectPath = id => '/v9/projects/' + encodeURIComponent(id) + '?teamId=' + encodeURIComponent(TEAM);
+          for (const [id,name] of [[APP,'rssfitness'],[JOBS,'rssfitness-staging-jobs']]) {
+            const response = await request(projectPath(id));
+            if (!response.ok) throw Error('Old token lacks expected access: ' + response.status);
+            const project = await response.json();
+            if (project.accountId !== TEAM || project.id !== id || project.name !== name)
+              throw Error('Project identity mismatch');
+          }
+          console.log('Legacy token matched both target projects and the audit record.');
+          const revoked = await request('/v3/user/tokens/current', 'DELETE');
+          if (!revoked.ok) throw Error('Vercel revocation failed: ' + revoked.status);
+          console.log('Vercel accepted self-revocation: ' + revoked.status);
+          for (let i=0;i<6;i++) {
+            await pause(2000);
+            const statuses = await Promise.all([APP,JOBS].map(async id => (await request(projectPath(id))).status));
+            if (statuses.every(code => code === 401 || code === 403)) {
+              console.log('Old token denied on both projects: ' + statuses.join(', '));
+              process.exit(0);
+            }
+          }
+          throw Error('Revocation not yet confirmed');
+          NODE
