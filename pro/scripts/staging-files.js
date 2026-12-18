@@ -13,6 +13,7 @@ export function stagingFiles(jobs) {
       "pro/public/samples/blue-hour.svg", "pro/public/samples/last-train.mp3",
       "pro/public/samples/wave.mp4", "pro/public/samples/wave.webm",
       "pro/scripts/stage-site.js", "site/index.html", "site/privacy.html", "site/demo.js",
+      "site/import-opml.html", "site/reader.png", "site/pro-reader.png",
       "site/theme.js", "site/style.css", "src/reader.css");
     dirs.push("pro/app", "src");
   }

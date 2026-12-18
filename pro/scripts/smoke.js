@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServer } from "node:net";
+import { parseDocument, DomUtils } from "htmlparser2";
+import { tiers } from "../lib/plans.js";
 const listener = createServer().listen(0, "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
@@ -49,24 +51,62 @@ try {
     }
   }
   assert.equal(home?.status, 200);
-  assert.match(await home.text(), /href="\/pro"/);
   assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+  // Check the HTML before any JavaScript runs, including on the authenticated app route.
+  const robots = await get("/robots.txt");
+  assert.equal(robots.status, 200);
+  assert.match(await robots.text(), /Sitemap: https:\/\/rss\.fitness\/sitemap\.xml/);
+  const sitemap = await get("/sitemap.xml");
+  assert.equal(sitemap.status, 200);
+  const urls = Array.from((await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]);
+  const origin = "https://rss.fitness";
+  assert.deepEqual(urls.sort(), ["/", "/pro", "/privacy.html", "/import-opml.html"].map(path => origin + path).sort());
+  for (const url of urls) {
+    const path = new URL(url).pathname;
+    const response = path === "/" ? home : await get(path);
+    assert.equal(response.status, 200, path);
+    if (process.env.VERCEL_ENV !== "preview")
+      assert.doesNotMatch(response.headers.get("x-robots-tag") || "", /noindex/i, path);
+    const doc = parseDocument(await response.text());
+    const tags = name => DomUtils.getElementsByTagName(name, doc);
+    assert.equal(tags("h1").length, 1, path);
+    assert.deepEqual(tags("link").filter(e => e.attribs.rel === "canonical").map(e => e.attribs.href), [url]);
+    if (path !== "/" && path !== "/pro") continue;
+    assert.match(DomUtils.textContent(tags("title")), /RSS reader/i);
+    const meta = key => tags("meta").find(e => e.attribs.property === key)?.attribs.content;
+    assert.equal(meta("og:url"), url);
+    const card = new URL(meta("og:image"));
+    assert.equal(card.origin, origin);
+    const image = await get(card.pathname);
+    assert.equal(image.headers.get("content-type"), "image/png");
+    const png = Buffer.from(await image.arrayBuffer());
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+    const data = JSON.parse(DomUtils.textContent(tags("script").find(e => e.attribs.type === "application/ld+json")));
+    if (path === "/") {
+      assert.ok(tags("a").some(e => e.attribs.href === "/pro"));
+      assert.equal(data["@graph"].find(e => e["@type"] === "SoftwareApplication").offers.price, 0);
+    } else {
+      assert.equal(data.url, url);
+      assert.deepEqual(data.offers.map(o => o.price).sort(), Object.values(tiers).flatMap(t => [t.monthly, t.yearly]).sort());
+    }
+  }
   for (const path of [
     "/style.css",
-    "/privacy.html",
     "/browsers/chrome.png",
     "/demo",
     "/samples/blue-hour.svg",
     "/samples/last-train.mp3",
     "/samples/wave.mp4",
     "/samples/wave.webm",
-    "/pro",
     "/pro/account",
+    "/pro/connect",
     "/pro/sign-out",
   ]) {
     console.log("Checking", path);
     const response = await get(path);
     assert.equal(response.status, 200, path);
+    if (path === "/demo" || path.startsWith("/pro/"))
+      assert.match(response.headers.get("x-robots-tag") || "", /noindex/i, path);
     await response.arrayBuffer();
   }
   assert.equal((await get("/api/cron/collect")).status, 401);

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>How to import RSS feeds from an OPML file | RSS fitness</title>
+    <meta name="description" content="Move subscriptions and folders from another RSS reader to RSS fitness. Learn what OPML leaves out, how to protect private feeds and when to use a backup." />
+    <link rel="canonical" href="https://rss.fitness/import-opml.html" />
+    <meta property="og:type" content="article" />
+    <meta property="og:title" content="How to move your RSS subscriptions with OPML" />
+    <meta property="og:url" content="https://rss.fitness/import-opml.html" />
+    <meta property="og:image" content="https://rss.fitness/reader.png" />
+    <link rel="icon" href="icon.png" />
+    <script src="theme.js"></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="landing">
+    <header>
+      <a class="wordmark" href="/"><img src="icon.png" alt="" />RSS fitness</a>
+      <nav>
+        <a href="/#install">Free extension</a>
+        <a href="/pro">Pro web reader</a>
+        <button id="themeToggle" aria-label="Toggle theme"></button>
+      </nav>
+    </header>
+    <main class="policy">
+      <div class="eyebrow"><i></i>Reader guide</div>
+      <h1>How to import RSS feeds from an OPML file</h1>
+      <p>
+        An OPML file is a list of feed addresses and folders. Export it from your
+        old reader, then open <strong>Settings → Subscriptions → Import OPML</strong>
+        in RSS fitness. You can move a whole collection without pasting each address.
+      </p>
+      <h2>1. Export your subscriptions</h2>
+      <p>
+        In your current RSS reader, look for <strong>Export OPML</strong> or
+        <strong>Export subscriptions</strong> in settings. Save the file and keep
+        the old reader until you’ve checked the new inbox. OPML doesn’t carry over
+        starred articles, saved text or which stories you’ve read.
+      </p>
+      <h2>2. Check for personal links</h2>
+      <p>
+        A private podcast or paid newsletter may have a link that gives anyone
+        who has it access to your subscription. Keep the file private. For
+        <a href="/pro">RSS fitness Pro</a>, import only public feeds with OPML.
+        Remove personal links from a copy of the file first, then add each
+        subscription separately as a private feed.
+      </p>
+      <h2>3. Import and check your folders</h2>
+      <p>
+        In the <a href="/#install">free extension</a> or Pro web reader, choose
+        <strong>Import OPML</strong> under Subscriptions. Pick the file, check the
+        feed count and confirm. In the extension, approve access to the sites
+        you want it to check.
+      </p>
+      <p>
+        RSS fitness keeps the outermost folder when folders are nested. For
+        example, a blog filed under <strong>Science → Space</strong> will appear
+        in <strong>Science</strong>. A new reader can only fetch the stories
+        the publisher still lists in its feed.
+      </p>
+      <h2>Moving from the free extension to Pro?</h2>
+      <p>
+        Use <strong>Import local library</strong> after signing in to Pro in the
+        extension. You can select feeds, review which are private and bring
+        across stars and read status for matching stories. Your local library
+        stays on the device. <a href="/pro#pricing">Compare feed limits and plans</a>.
+      </p>
+      <h2>When should I use a backup instead?</h2>
+      <p>
+        To move your local RSS fitness library to another browser profile,
+        choose <strong>Save backup</strong> in Settings. Keep the JSON file
+        private. <strong>Restore backup</strong> replaces the destination’s
+        local library, so back that up first if it contains anything you need.
+      </p>
+      <a href="/demo">Try the sample RSS inbox →</a>
+    </main>
+    <footer>
+      <a href="/">RSS fitness</a>
+      <a href="privacy.html">Privacy</a>
+      <label>Theme
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </footer>
+  </body>
+</html>

@@ -158,6 +158,7 @@ p {
 }
 sample-inbox {
   display: block;
+  min-height: 350px;
 }
 .panel {
   display: grid;
@@ -316,6 +317,18 @@ code {
 .privacy p {
   max-width: 760px;
 }
+.privacy h3 {
+  margin-top: 28px;
+}
+.privacy h3 + p {
+  margin-top: 6px;
+}
+.plansLink {
+  display: inline-block;
+}
+.proIntro a:first-of-type {
+  margin-right: 1.5em;
+}
 footer {
   padding: 26px 0;
 }
@@ -420,7 +433,7 @@ footer {
   padding: 42px 0;
 }
 .policy h1 {
-  font-size: 48px;
+  font-size: clamp(36px, 6vw, 48px);
 }
 .policy h2 {
   font-size: 25px;

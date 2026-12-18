@@ -32,10 +32,10 @@ for (const engine of [chromium, firefox]) {
         await page.locator('.hero a[href="/demo"]').textContent(),
         "Open full-screen demo ↗",
       );
-      assert.equal(await page.locator("#how h2").count(), 0);
+      assert.equal(await page.locator("#how h2").count(), 1);
       assert.equal(
         await page.locator(".privacy h2").textContent(),
-        "Additional info",
+        "Offline reading and privacy",
       );
       assert.equal(
         (await page.locator(".wordmark").textContent()).trim(),
@@ -115,6 +115,10 @@ for (const engine of [chromium, firefox]) {
         "https://github.com/nan3333/rssfitness#run-locally",
       );
       assert.equal(await page.locator('a[href$=".zip"]').count(), 0);
+      await page.click('#how a[href="import-opml.html"]');
+      assert.match(await page.locator("h1").textContent(), /import RSS feeds/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.goBack();
       await page.click('a[href="privacy.html"]');
       assert.equal(await page.locator("h1").textContent(), "Privacy");
       await page.click("#themeToggle");

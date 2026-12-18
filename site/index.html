@@ -3,11 +3,46 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>RSS fitness — A quiet inbox for RSS</title>
+    <title>Free RSS reader extension without an account | RSS fitness</title>
     <meta
       name="description"
-      content="Read RSS and Atom feeds in a free, local browser extension. Organize subscriptions, star articles and pick up where you left off."
+      content="Read RSS and Atom feeds in your browser without an account. Import OPML, organize blogs and podcasts in folders, and save articles for offline reading."
     />
+    <link rel="canonical" href="https://rss.fitness/" />
+    <meta name="robots" content="max-image-preview:large" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="RSS fitness" />
+    <meta property="og:url" content="https://rss.fitness/" />
+    <meta property="og:title" content="RSS fitness — A free RSS reader for your browser" />
+    <meta property="og:description" content="Follow blogs, news and podcasts in a local inbox. No account required." />
+    <meta property="og:image" content="https://rss.fitness/reader.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="RSS fitness with folders, starred stories and unread articles in the browser" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "name": "RSS fitness",
+            "alternateName": "rss.fitness",
+            "url": "https://rss.fitness/"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "RSS fitness",
+            "url": "https://rss.fitness/",
+            "image": "https://rss.fitness/reader.png",
+            "applicationCategory": "BrowserApplication",
+            "applicationSubCategory": "RSS reader extension",
+            "description": "A free RSS and Atom reader that stores feeds in your browser profile. Import OPML, organize folders and save articles offline without an account.",
+            "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD", "url": "https://rss.fitness/#install" }
+          }
+        ]
+      }
+    </script>
     <link rel="icon" href="icon.png" />
     <script src="theme.js"></script>
     <link rel="stylesheet" href="style.css" />
@@ -25,17 +60,18 @@
     <main>
       <div class="hero">
         <div class="eyebrow"><i></i> Free browser extension</div>
-        <h1>Your feeds, <em>without the bulk.</em></h1>
+        <h1>Your RSS feeds, <em>without the bulk.</em></h1>
         <p>
-          A stripped down RSS reader. No algorithm, no updoots, no enraged
-          comment section, just the content you're interested in
+          RSS fitness is a free RSS reader that lives in your browser.
+          Follow blogs, news sites and podcasts with RSS or Atom.
+          One inbox, newest first. No account required.
         </p>
         <div class="actions">
           <a class="cta" href="#install">Browser availability <span>↓</span></a
           ><a href="/demo">Open full-screen demo ↗</a>
         </div>
       </div>
-      <section id="demo" class="preview" aria-label="Interactive sample inbox">
+      <section id="demo" class="preview" aria-label="Interactive sample inbox" data-nosnippet>
         <div class="top">
           <img src="icon.png" alt="" />RSS fitness
           <a href="/demo">Full-screen demo ↗</a>
@@ -43,13 +79,15 @@
         <sample-inbox></sample-inbox>
       </section>
       <p class="tip">Open a headline or star a story here. Explore images, audio and video in the read-only demo.</p>
-      <section id="how" aria-label="How it works">
+      <section id="how">
+        <h2>How to read RSS feeds in your browser</h2>
         <ol class="columns">
           <li>
             <h3>01 &nbsp; Follow</h3>
             <p>
-              Paste a feed or website address, or import your subscriptions with
-              OPML. Group related sources into folders.
+              Paste a feed or website address, or
+              <a href="import-opml.html">import subscriptions from another RSS reader with OPML</a>.
+              Group related sources into folders.
             </p>
           </li>
           <li>
@@ -70,10 +108,11 @@
         </ol>
       </section>
       <section id="install">
-        <h2>Get RSS fitness</h2>
+        <h2>Get the free RSS reader extension</h2>
         <p>
-          Store listings are pending. These links open each browser’s extension
-          store.
+          Store listings for Chrome, Firefox, Edge and Safari are pending.
+          <a href="/demo">Try the demo without installing anything</a> or
+          check the stores below.
         </p>
         <div class="stores">
           <a
@@ -118,37 +157,48 @@
           </a>
         </div>
         <p class="previewLink">
-          Want to install the development preview?
+          Ready to try the development preview?
           <a href="https://github.com/nan3333/rssfitness#run-locally"
-            >See instructions on GitHub ↗</a
+            >Install the extension from GitHub ↗</a
           >
         </p>
       </section>
       <section class="proIntro">
-        <h2>Read on more than one device?</h2>
+        <h2>Want to sync RSS feeds across devices?</h2>
         <p>
           Star a story on your laptop and read it on your phone. RSS fitness Pro
           syncs your feeds, stars and read status across browser extensions and
           the web. It checks for new articles about once an hour, even when
           your browser is closed.
         </p>
-        <a href="/pro">Explore RSS fitness Pro →</a>
+        <a href="/pro">Explore the RSS fitness Pro web reader →</a>
+        <a class="plansLink" href="/pro#pricing">Compare plans and pricing →</a>
       </section>
       <section class="privacy">
-        <h2>Additional info</h2>
+        <h2>Offline reading and privacy</h2>
+        <h3>Can I read articles offline?</h3>
         <p>
-          Choose all-site access once in Standard mode or approve individual
-          sites in Privacy mode. Change modes anytime in Settings. RSS fitness
-          contacts those sites directly to fetch feeds about once an hour while
-          the browser runs. Short entries load the full article when opened
-          by default. You can turn this off in Settings under Reading.
-          Images load automatically by default. You can switch to on-demand
-          loading or disable images globally or per feed. Publishers and
-          image hosts receive normal web requests, including your IP address.
-          The free extension works without an account, analytics or a sync server.
+          Yes. Open a story while connected so the extension can save its text.
+          If the publisher only shares a summary and the full page can’t be
+          loaded, you’ll have the summary. Streaming audio and video still need
+          a connection.
+        </p>
+        <h3>Which sites can the extension access?</h3>
+        <p>
+          Standard mode grants access to all sites. In Privacy mode you approve
+          sites individually. Change modes anytime in Settings. The extension
+          fetches feeds directly about once an hour while your browser runs.
         </p>
         <p>
-          In free mode, your library belongs to this browser profile. Back it up before
+          By default, opening a short entry loads the full article. Images
+          also load automatically. Publishers and image hosts receive your IP
+          address. In Settings under Reading you can turn off full articles
+          or load images on demand. You can also disable images per feed.
+        </p>
+        <h3>Where are my feeds and starred articles stored?</h3>
+        <p>
+          The free extension keeps your library in this browser profile,
+          with no analytics or sync server. Back it up before
           removing the extension. By default, RSS fitness keeps read articles
           for 14 days and unread articles for 60 days, subject to storage and
           feed limits. Starred articles stay until you remove them or their

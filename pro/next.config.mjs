@@ -18,7 +18,15 @@ const nextConfig = {
     };
   },
   async headers() {
+    // Let crawlers see the exclusion on utility pages. Authentication remains separate.
+    const noIndex = process.env.VERCEL_ENV === "preview"
+      ? ["/:path*"]
+      : ["/pro/account/:path*", "/pro/connect/:path*", "/pro/sign-out", "/demo", "/api/:path*"];
     return [
+      ...noIndex.map((source) => ({
+        source,
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      })),
       {
         source: "/:path*",
         headers: [
