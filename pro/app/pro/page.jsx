@@ -1,6 +1,7 @@
 import Script from "next/script";
 import { plans as billingPlans, tiers } from "../../lib/plans.js";
 import { refreshMinutes } from "../../worker/schedule.js";
+import { paymentsDisabled } from "../../lib/server/production.js";
 import "../../../site/style.css";
 import "./landing.css";
 import { ProWordmark } from "./wordmark.jsx";
@@ -62,7 +63,9 @@ export default async function ProPage() {
   const interval = minutes === 60 ? "once an hour" : "every " + minutes + " minutes";
   const session = configured ? await auth() : null;
   const signedIn = Boolean(session?.isAuthenticated && session.userId);
-  const pricing = (signedIn) => (
+  const pricing = (signedIn) => paymentsDisabled() ? (
+    <section id="pricing"><h2>Private testing</h2><p>Paid subscriptions are currently closed.</p></section>
+  ) : (
       <section id="pricing">
         <h2>Compare free and Pro plans</h2>
         <p>Prices are in US dollars. Choose monthly or yearly billing for either paid plan.</p>

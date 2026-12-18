@@ -1,10 +1,19 @@
 name: Validate and package
 on:
   push:
-    branches: [main, codex/staging]
+    branches: [main, codex/staging, codex/production]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      private_production:
+        description: "Migrate and deploy private production with payments disabled"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ inputs.private_production && 'private-production' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -68,6 +77,69 @@ jobs:
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}
           STAGING_JOBS_ID: ${{ vars.STAGING_JOBS_ID }}
+
+  production-database:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/production' && inputs.private_production
+    needs: test
+    environment: database-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      host: ${{ steps.migrate.outputs.PG_DIRECT_HOST }}
+      database: ${{ steps.migrate.outputs.PG_DATABASE }}
+      project: ${{ steps.migrate.outputs.VERIFIED_PROJECT }}
+      branch: ${{ steps.migrate.outputs.VERIFIED_BRANCH }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci --prefix pro --ignore-scripts --omit=dev
+      - id: migrate
+        run: node pro/scripts/production-db.js
+        env:
+          MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          APP_DB_PASSWORD: ${{ secrets.APP_DB_PASSWORD }}
+          WORKER_DB_PASSWORD: ${{ secrets.WORKER_DB_PASSWORD }}
+          RSS_NEON_PROJECT_ID: ${{ vars.RSS_NEON_PROJECT_ID }}
+          RSS_NEON_BRANCH_ID: ${{ vars.RSS_NEON_BRANCH_ID }}
+          STAGING_NEON_PROJECT_ID: ${{ vars.STAGING_NEON_PROJECT_ID }}
+
+  private-production:
+    needs: production-database
+    environment: pro-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci --prefix pro --ignore-scripts --omit=dev
+      - run: node pro/scripts/deploy-production.js
+        env:
+          VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+          PRODUCTION_APP_ID: ${{ vars.PRODUCTION_APP_ID }}
+          STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}
+          STAGING_JOBS_ID: ${{ vars.STAGING_JOBS_ID }}
+          VERCEL_PRODUCTION_TOKEN: ${{ secrets.VERCEL_PRODUCTION_TOKEN }}
+          STAGING_NEON_PROJECT_ID: ${{ vars.STAGING_NEON_PROJECT_ID }}
+          PG_DIRECT_HOST: ${{ needs.production-database.outputs.host }}
+          PG_DATABASE: ${{ needs.production-database.outputs.database }}
+          RSS_NEON_PROJECT_ID: ${{ needs.production-database.outputs.project }}
+          RSS_NEON_BRANCH_ID: ${{ needs.production-database.outputs.branch }}
+          APP_DB_PASSWORD: ${{ secrets.APP_DB_PASSWORD }}
+          WORKER_DB_PASSWORD: ${{ secrets.WORKER_DB_PASSWORD }}
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FEED_KEYRING: ${{ secrets.FEED_KEYRING }}
 
   draft:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

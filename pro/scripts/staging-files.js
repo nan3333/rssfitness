@@ -3,6 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 export function stagingFiles(jobs) {
+  return deploymentFiles(jobs ? "jobs" : "preview");
+}
+
+export function productionFiles() {
+  return deploymentFiles("production");
+}
+
+function deploymentFiles(mode) {
+  const jobs = mode === "jobs";
   const paths = [
     "package.json", "package-lock.json", "pro/package.json", "pro/package-lock.json",
     "pro/app/api/cron/collect/route.js", "pro/app/api/webhooks/stripe/route.js",
@@ -38,6 +47,8 @@ export function stagingFiles(jobs) {
     config.crons = [{ path: "/api/cron/collect", schedule: "*/5 * * * *" }];
     files.push({file:"pro/next.config.mjs",encoding:"utf-8",data:
       'import path from "node:path"; export default {turbopack:{root:path.resolve("..")},serverExternalPackages:["pg"],poweredByHeader:false};'});
+  } else if (mode === "production") {
+    config.installCommand = 'test "$VERCEL_ENV" = production && test "$RSS_PRIVATE_PRODUCTION" = 1 && ' + config.installCommand;
   } else {
     config.installCommand = 'test "$VERCEL_ENV" = preview && ' + config.installCommand;
     delete config.crons;

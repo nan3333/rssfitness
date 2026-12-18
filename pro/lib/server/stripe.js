@@ -1,7 +1,9 @@
 import Stripe from "stripe";
+import { paymentsDisabled } from "./production.js";
 
 let stripe;
 export function stripeClient() {
+  if (paymentsDisabled()) throw new Error("PAYMENTS_DISABLED");
   if (!process.env.STRIPE_SECRET_KEY) throw new Error("STRIPE_NOT_CONFIGURED");
   stripe ??= new Stripe(process.env.STRIPE_SECRET_KEY);
   return stripe;

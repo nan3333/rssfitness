@@ -3,12 +3,14 @@ import {
   subscriptionState,
 } from "../../../../lib/server/entitlements.js";
 import { query, transaction } from "../../../../lib/server/db.js";
+import { paymentsDisabled } from "../../../../lib/server/production.js";
 import { stripeClient } from "../../../../lib/server/stripe.js";
 import { errorResponse, json, readText } from "../../../../lib/server/http.js";
 
 export const runtime = "nodejs";
 
 export async function POST(request) {
+  if (paymentsDisabled()) return json({ error: "PAYMENTS_DISABLED" }, 503);
   const signature = request.headers.get("stripe-signature");
   if (
     !signature ||

@@ -1,5 +1,17 @@
 # Deploy RSS fitness Pro
 
+## Private production initialization
+
+Use the [private release workflow](../.github/workflows/build.yml) on `codex/production` for this phase. The public site remains on GitHub Pages. Leave the apex and www records alone. A push runs validation. Only a manual run with `private_production=true` on that branch can start the two gated production jobs. The previous guidance for public cutover and live Stripe settings below is for a later release.
+
+1. Create a fresh Neon project named `rssfitness-production` and retain its empty default database. In the `database-production` GitHub environment, save the direct owner URL as the secret `MIGRATION_DATABASE_URL`. Save the project and branch IDs independently as variables `RSS_NEON_PROJECT_ID` and `RSS_NEON_BRANCH_ID`. The database job checks both IDs before writes, creates restricted logins, applies migrations through 0006, and verifies both pooled connections. Existing login passwords are never replaced.
+2. Create an empty Vercel project named `rssfitness-production` with Vercel Authentication for all deployments. Keep Git integration, custom domains, shared variables, Stripe credentials and preview secrets disconnected. Use the same team as staging. In GitHub's `pro-production` environment, save `PRODUCTION_APP_ID` as a variable and a token scoped to that single project as the secret `VERCEL_PRODUCTION_TOKEN`. The job verifies that this token cannot access either staging project and checks deployment protection before sending sensitive runtime variables to Vercel.
+3. Both environments use the staging Neon ID as an exclusion check and the same two production login passwords. Only the database job gets the owner URL. Only the deployment job gets the production Vercel credential, Clerk keys, feed keyring and cron secret. Keep both environments restricted to `codex/production` and require review before either job starts.
+4. Review the commit and run `gh workflow run build.yml --repo nan3333/rssfitness --ref codex/production -f private_production=true`. Check the Actions run and approve the database job first. After successful verification, approve the private deployment. A canceled deployment does not undo committed database changes. Fix forward or restore a known compatible backup.
+5. Confirm that the generated Vercel address requires authentication. The app and collector share one production project. Checkout, portal and Stripe webhook endpoints are blocked in private mode. Configure and verify Clerk DNS separately before testing sign-in on a matching domain. Retain a portable encrypted key backup off the deployment machine, with its passphrase held separately. Test a restore of the actual database and keyring before any real users join.
+
+The private release excludes production billing by design. The existing `check:deploy -- --live` test expects Stripe configuration and belongs to a later paid release.
+
 ## Production readiness
 
 **December 15, 2026 · Staging verified · Paid launch on hold**

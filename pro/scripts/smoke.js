@@ -25,6 +25,7 @@ const server = spawn(
     env: {
       ...process.env,
       CLERK_SECRET_KEY: "",
+      RSS_PRIVATE_PRODUCTION: "1",
       VERCEL: "1",
       CLERK_TELEMETRY_DISABLED: "1",
     },
@@ -110,6 +111,14 @@ try {
     await response.arrayBuffer();
   }
   assert.equal((await get("/api/cron/collect")).status, 401);
+  for (const path of ["/api/v1/billing/checkout", "/api/v1/billing/portal", "/api/webhooks/stripe"]) {
+    const response = await fetch("http://127.0.0.1:" + port + path, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(8000),
+    });
+    assert.equal(response.status, 503, path);
+    assert.equal((await response.json()).error, "PAYMENTS_DISABLED", path);
+  }
+  console.log("Checkout, billing portal and Stripe webhook are disabled.");
   assert.ok([401, 503].includes((await get("/api/v1/library")).status));
   assert.equal((await get("/.env.local")).status, 404);
   console.log("Landing, Pro, static assets and unauthenticated checks passed.");

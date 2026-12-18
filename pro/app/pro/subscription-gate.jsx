@@ -27,6 +27,11 @@ export default function SubscriptionGate({ children, plans }) {
           return;
         }
         if (account.status !== "inactive") throw new Error();
+        if (account.paymentsDisabled) {
+          setScreen("paused");
+          setMessage("Subscriptions are closed during private testing. No payment is required.");
+          return;
+        }
         if (account.paymentDue) {
           setScreen("overdue");
           setMessage("Your payment is overdue. Open billing to pay the outstanding invoice and resume sync.");

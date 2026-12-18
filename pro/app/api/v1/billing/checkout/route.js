@@ -1,4 +1,5 @@
 import { checkoutBranding } from "../../../../../lib/branding.js";
+import { paymentsDisabled } from "../../../../../lib/server/production.js";
 import { currentUser } from "@clerk/nextjs/server";
 import {membership} from "../../../../../lib/server/membership.js";
 import { checkoutPrice, isEntitled } from "../../../../../lib/server/entitlements.js";
@@ -8,6 +9,7 @@ import { appUrl, stripeClient } from "../../../../../lib/server/stripe.js";
 import { errorResponse, json, readJson } from "../../../../../lib/server/http.js";
 
 export async function POST(request) {
+  if (paymentsDisabled()) return json({ error: "PAYMENTS_DISABLED" }, 503);
   try {
     const { accountId, subject } = await requireClerkAccount();
     const body = await readJson(request, 2_000);
