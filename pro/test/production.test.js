@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
-import { initializeRoles, runtimeURLs, directTarget } from "../scripts/production-db.js";
+import { initializeRoles, runtimeURLs, directTarget, migrationTarget, releaseEnvironment } from "../scripts/production-db.js";
 import { deployProduction, productionVariables } from "../scripts/deploy-production.js";
 import { POST as webhook } from "../app/api/webhooks/stripe/route.js";
 import { paymentsDisabled } from "../lib/server/production.js";
@@ -60,6 +60,22 @@ test("fresh production database installs all migrations and repeat runs preserve
     { rolname: "rssfitness_prod_worker", privileged: false, app: false, worker: true },
   ]);
   assert.equal((await db.query("select count(*)::int as n from rss_migrations")).rows[0].n, 7);
+});
+
+test("Neon console formats resolve to one direct TLS target and never execute commands", () => {
+  const direct = "postgresql://fixture:replace-me@ep-test.c-2.us-east-1.aws.neon.tech/neondb";
+  const pool = direct.replace("ep-test.", "ep-test-pooler.");
+  for (const raw of [direct, pool, "psql '" + pool + "?sslmode=require&channel_binding=require'",
+    'DATABASE_URL="' + direct + '"\r\n', pool + "?host=example.org&sslmode=disable"]) {
+    assert.equal(migrationTarget(raw).href, direct + "?sslmode=verify-full");
+  }
+  for (const bad of ["", "psql '" + direct + "' -c 'select 1'", direct.replace(".tech/", ".tech.invalid/"),
+    direct.replace("ep-test.", "ep-test-pooler-pooler."), direct + "\n" + pool]) {
+    assert.throws(() => migrationTarget(bad));
+  }
+  assert.throws(() => directTarget(pool));
+  const pasted = releaseEnvironment({ ...env, APP_DB_PASSWORD: env.APP_DB_PASSWORD + "\r\n" });
+  assert.deepEqual(productionVariables(pasted), productionVariables(env));
 });
 
 test("production rejects shared targets, ambiguous URLs, owner or billing secrets", () => {

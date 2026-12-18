@@ -7,6 +7,17 @@ import { migrate } from "../db/migrate.js";
 
 const logins = { app: "rssfitness_prod_app", worker: "rssfitness_prod_worker" };
 
+// GitHub secrets pasted from a terminal can have a trailing newline. The
+// generated passwords are strictly hex, and both jobs must use identical bytes.
+export function releaseEnvironment(env) {
+  const clean = { ...env };
+  for (const key of ["APP_DB_PASSWORD", "WORKER_DB_PASSWORD", "CRON_SECRET",
+    "CLERK_SECRET_KEY", "VERCEL_PRODUCTION_TOKEN", "FEED_KEYRING"]) {
+    if (clean[key]) clean[key] = clean[key].trim();
+  }
+  return clean;
+}
+
 export function checkContext(env) {
   if (
     env.GITHUB_REPOSITORY !== "nan3333/rssfitness" ||
@@ -66,6 +77,17 @@ export function directTarget(raw) {
   return u;
 }
 
+// Accept only one connection string. Never execute a copied Neon CLI command.
+export function migrationTarget(raw) {
+  const text = (raw ?? "").trim().replace(/^(?:psql\s+|(?:MIGRATION_)?DATABASE_URL\s*=\s*)/, "");
+  const value = text.match(/^(['"])([^'"\s]+)\1$/)?.[2] ?? text;
+  if (!/^postgres(?:ql)?:\/\/[^\s'"]+$/.test(value)) throw Error("Expected one PostgreSQL URL");
+  const u = new URL(value);
+  // Neon offers pooled URLs by default. Connect directly for schema changes.
+  u.hostname = u.hostname.replace(/^(ep-[a-z0-9-]+)-pooler\./, "$1.");
+  return directTarget(u.href);
+}
+
 export function runtimeURLs(env) {
   checkContext(env);
   const result = {};
@@ -93,20 +115,27 @@ export async function initializeRoles(db, env) {
   await migrate(db, { appLogin: logins.app, workerLogin: logins.worker });
 }
 
-async function prepare(env) {
+async function prepare(env, stage) {
+  stage("checking workflow, project pins and generated login credentials");
   checkContext(env);
-  const u = directTarget(env.MIGRATION_DATABASE_URL);
+  stage("validating MIGRATION_DATABASE_URL as a Neon owner connection string");
+  const u = migrationTarget(env.MIGRATION_DATABASE_URL);
+  stage("connecting directly to Neon with TLS");
   const db = new pg.Client({ connectionString: u.href, connectionTimeoutMillis: 15000 });
   try {
     await db.connect();
+    stage("verifying the Neon project and branch before writes");
     await databaseGuard(u.href, "migration", env)(db);
+    stage("checking the existing migration history");
     const {
       rows: [state],
     } = await db.query(`
       SELECT to_regclass('public.rss_migrations') IS NOT NULL AS tracked,
              EXISTS (SELECT FROM pg_tables WHERE schemaname='public') AS populated`);
     if (state.populated && !state.tracked) throw Error("Untracked production database");
+    stage("initializing roles and applying migrations");
     await initializeRoles(db, env);
+    console.log("Production migrations committed and checksums verified");
   } finally {
     await db.end();
   }
@@ -118,9 +147,11 @@ async function prepare(env) {
     VERIFIED_BRANCH: env.RSS_NEON_BRANCH_ID,
   };
   for (const [role, connectionString] of Object.entries(runtimeURLs({ ...env, ...scope }))) {
+    stage("connecting as the restricted " + role + " login");
     const client = new pg.Client({ connectionString, connectionTimeoutMillis: 15000 });
     try {
       await client.connect();
+      stage("verifying " + role + " project, branch and privileges");
       await databaseGuard(connectionString, role, env)(client);
       await client.query("SELECT 1 FROM public.public_feed_jobs LIMIT 0");
       console.log("Verified restricted production login", role);
@@ -128,17 +159,19 @@ async function prepare(env) {
       await client.end();
     }
   }
+  stage("passing verified database metadata to the deployment job");
   for (const [key, value] of Object.entries(scope))
     appendFileSync(env.GITHUB_OUTPUT, key + "=" + value + "\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let phase = "reading configuration";
   try {
-    await prepare(process.env);
+    await prepare(releaseEnvironment(process.env), (step) => { phase = step; });
   } catch (error) {
     console.error(
-      "Production database setup stopped. Check the direct URL, target pins, grants and migrations.",
-      /^[A-Z0-9]{5}$/.test(error.code || "") ? error.code : "",
+      "Production database setup stopped while " + phase + ".",
+      /^[A-Z0-9]{5}$|^(?:ERR_INVALID_URL|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED)$/.test(error.code || "") ? error.code : "",
     );
     process.exitCode = 1;
   }

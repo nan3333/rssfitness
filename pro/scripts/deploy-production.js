@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { productionFiles } from "./staging-files.js";
-import { runtimeURLs } from "./production-db.js";
+import { runtimeURLs, releaseEnvironment } from "./production-db.js";
 import { feedKeyring } from "../lib/server/private-secrets.js";
 
 const name = "rssfitness-production";
@@ -165,7 +165,7 @@ export async function deployProduction(env, { send = fetch, files = productionFi
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    await deployProduction(process.env);
+    await deployProduction(releaseEnvironment(process.env));
   } catch (error) {
     console.error(
       error instanceof ReleaseError
