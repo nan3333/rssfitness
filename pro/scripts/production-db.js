@@ -1,4 +1,3 @@
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
@@ -37,25 +36,6 @@ export function checkContext(env) {
     env.APP_DB_PASSWORD === env.WORKER_DB_PASSWORD
   )
     throw Error("Two independent login secrets required");
-}
-
-// Submit a PostgreSQL SCRAM verifier, so the SQL text contains no plaintext password.
-function verifier(password) {
-  const salt = randomBytes(16),
-    rounds = 4096;
-  const salted = pbkdf2Sync(password, salt, rounds, 32, "sha256");
-  const hmac = (label) => createHmac("sha256", salted).update(label).digest();
-  const stored = createHash("sha256").update(hmac("Client Key")).digest("base64");
-  return (
-    "SCRAM-SHA-256$" +
-    rounds +
-    ":" +
-    salt.toString("base64") +
-    "$" +
-    stored +
-    ":" +
-    hmac("Server Key").toString("base64")
-  );
 }
 
 export function directTarget(raw) {
@@ -103,15 +83,27 @@ export function runtimeURLs(env) {
   return result;
 }
 
-export async function initializeRoles(db, env) {
+export async function initializeRoles(db, env, stage = () => {}) {
+  // Neon rejects precomputed SCRAM hashes. Pass the password as a bind
+  // parameter over verified TLS, never in client SQL or a persistent function.
+  stage("checking statement tracking before provisioning production logins");
+  const tracking = await db.query("SELECT current_setting('pg_stat_statements.track', true) AS mode");
+  if (tracking.rows[0].mode === "all") throw Error("Nested SQL tracking is enabled");
+  await db.query(`
+    CREATE OR REPLACE FUNCTION pg_temp.rss_create_login(login_name name, secret text)
+    RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $fn$
+    BEGIN
+      EXECUTE format('CREATE ROLE %I LOGIN INHERIT NOCREATEDB NOCREATEROLE PASSWORD %L', login_name, secret);
+    END
+    $fn$`);
   for (const [role, login] of Object.entries(logins)) {
+    stage("provisioning the restricted " + role + " login");
     const exists = await db.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [login]);
     if (exists.rows.length) continue; // Never reset existing passwords on a retry.
     const password = role === "app" ? env.APP_DB_PASSWORD : env.WORKER_DB_PASSWORD;
-    await db.query(
-      "CREATE ROLE " + login + " LOGIN INHERIT NOCREATEDB NOCREATEROLE PASSWORD '" + verifier(password) + "'",
-    );
+    await db.query("SELECT pg_temp.rss_create_login($1, $2)", [login, password]);
   }
+  stage("applying the migration chain and role grants");
   await migrate(db, { appLogin: logins.app, workerLogin: logins.worker });
 }
 
@@ -133,8 +125,7 @@ async function prepare(env, stage) {
       SELECT to_regclass('public.rss_migrations') IS NOT NULL AS tracked,
              EXISTS (SELECT FROM pg_tables WHERE schemaname='public') AS populated`);
     if (state.populated && !state.tracked) throw Error("Untracked production database");
-    stage("initializing roles and applying migrations");
-    await initializeRoles(db, env);
+    await initializeRoles(db, env, stage);
     console.log("Production migrations committed and checksums verified");
   } finally {
     await db.end();

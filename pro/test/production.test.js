@@ -46,11 +46,33 @@ test("production blocks the Stripe client and webhooks even if configured", asyn
   assert.equal(paymentsDisabled({ RSS_PRIVATE_PRODUCTION: "1", VERCEL_ENV: "preview" }), true);
 });
 
+test("role setup stops before sending credentials when nested statements are recorded", async () => {
+  const db = { query: async (sql, args) => {
+    assert.match(sql, /pg_stat_statements\.track/);
+    assert.equal(args, undefined);
+    return { rows: [{ mode: "all" }] };
+  } };
+  await assert.rejects(initializeRoles(db, env), /Nested SQL tracking/);
+});
+
 test("fresh production database installs all migrations and repeat runs preserve roles", async (t) => {
   const db = new PGlite({ extensions: { pgcrypto } });
   t.after(() => db.close());
-  await initializeRoles(db, env);
-  await initializeRoles(db, env);
+  const bound = [];
+  const checked = {
+    exec: db.exec.bind(db),
+    query(sql, args) {
+      assert.ok(!sql.includes(env.APP_DB_PASSWORD) && !sql.includes(env.WORKER_DB_PASSWORD));
+      if (sql.startsWith("SELECT pg_temp.rss_create_login")) bound.push(args);
+      return db.query(sql, args);
+    },
+  };
+  await initializeRoles(checked, env);
+  await initializeRoles(checked, env);
+  assert.deepEqual(bound, [
+    ["rssfitness_prod_app", env.APP_DB_PASSWORD],
+    ["rssfitness_prod_worker", env.WORKER_DB_PASSWORD],
+  ]);
   const result =
     await db.query(`SELECT rolname, rolcreatedb OR rolcreaterole OR rolbypassrls OR rolsuper AS privileged,
  pg_has_role(rolname,'pro_app','member') AS app,pg_has_role(rolname,'pro_worker','member') AS worker
