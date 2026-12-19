@@ -69,7 +69,7 @@ try {
               200,
               {
                 accountId,
-                feeds: remote,
+                feeds: remote.map(feed => ({ ...feed, paused: true })),
                 folders: [{ id: "news", name: "News" }],
                 entries: [],
               },
@@ -230,6 +230,10 @@ try {
     { id: remote[1].feed_id, kind: "private" },
     { id: remote[0].feed_id, kind: "public" },
   ]);
+  await page.locator("nav .child").first().click();
+  const accountLink = page.getByRole("link", {name:"Account and billing"});
+  assert.equal(await accountLink.getAttribute("href"),
+    (staging ? process.env.PRO_ORIGIN : "https://rss.fitness") + "/pro/account");
   await page.click("#settings");
   await page.click("#proReview");
   await review.waitFor();

@@ -36,6 +36,23 @@ jobs:
       - run: npm run lint:firefox
       - run: node store/prepare.js
       - run: node tests/release.js --clean
+      - name: Build and verify staging extension snapshots
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
+        env:
+          PRO_ORIGIN: https://rssfitness-actual-capital.vercel.app
+        run: |
+          npm run build:staging
+          node tests/pro-import.js --staging
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
+        with:
+          name: rssfitness-staging-snapshots
+          path: |
+            release/staging/v*/*-staging-*.zip
+            release/staging/v*/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rssfitness-packages

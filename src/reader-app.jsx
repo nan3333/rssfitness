@@ -542,7 +542,7 @@ export function ReaderApp({ host, account, notice, extras }) {
                 {filters.from && " · From " + filters.from}{filters.through && " · Through " + filters.through}
                 {" "}<button onClick={() => go("all")}>Clear search</button></p>}
               {active?.pro?.paused && <p>Updates are paused. Choose your active feeds in
-                {" "}<a href={host.cloud ? "/pro/account" : "https://rss.fitness/pro/account"} target="_blank" rel="noopener noreferrer">Account and billing</a>.</p>}
+                {" "}<a href={host.accountUrl ?? "/pro/account"} target="_blank" rel="noopener noreferrer">Account and billing</a>.</p>}
               {syncing && <p>Subscription saved. Checking for articles…</p>}
               {active?.pro?.failed && <p>Check the feed URL or try refreshing. Pro will retry automatically.</p>}
               {feeds.some(f => f.pro?.storageBlocked &&

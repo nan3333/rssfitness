@@ -340,7 +340,14 @@ fs.writeFileSync(
   destination + "/SHA256SUMS.txt",
   checksums.sort().join("\n") + "\n",
 );
-if (staging) process.exit(0);
+if (staging) {
+  for (const browser of ["chrome", "edge", "firefox", "safari"]) {
+    const reader = fs.readFileSync(destination + "/" + browser + "/reader.js", "utf8");
+    assert(reader.includes(parsedProOrigin.origin + "/pro/account") &&
+      !reader.includes("https://rss.fitness/pro"), "Wrong account destination in " + browser);
+  }
+  process.exit(0);
+}
 const localDownloads = "pro/public/downloads";
 fs.mkdirSync(localDownloads, { recursive: true });
 for (const browser of ["chrome", "edge", "firefox", "safari"])

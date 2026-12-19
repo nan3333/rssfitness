@@ -112,6 +112,7 @@ async function grant(arr) {
 
 const host = {
   icon: "icon128.png",
+  accountUrl: __RSS_PRO_ORIGIN__ + "/pro/account",
   async list() {
     feeds = await db.list();
     return feeds;
