@@ -1,3 +1,4 @@
+import { lockState } from "../../../../../../lib/server/state-locks.js";
 import { privateFeedFilter } from "../../../../../../lib/server/private-secrets.js";
 import { requireAccount } from "../../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../../lib/server/db.js";
@@ -11,6 +12,7 @@ export async function DELETE(request, { params }) {
     const { id } = await params;
     if (!uuid.test(id)) return json({ error: "INVALID_FEED_ID" }, 400);
     const deleted = await transaction(async (client) => {
+      await lockState(client, accountId, { privateFeed: true });
       const result = await client.query(
         `DELETE FROM private_feeds WHERE account_id = $1 AND id = $2 AND ${privateFeedFilter()} RETURNING id`,
         [accountId, id],

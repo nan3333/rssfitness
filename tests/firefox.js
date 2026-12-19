@@ -111,6 +111,20 @@ try {
  ;(await wait("#welcome[open] #privateMode")).click()
  await wait("#welcome:not([open])")
  await wait(".empty")
+ const optional=browser.runtime.getManifest().browser_specific_settings.gecko.data_collection_permissions.optional
+ const permissions=await browser.permissions.getAll()
+ if(!optional?.length || !permissions.data_collection || optional.some(type=>permissions.data_collection.includes(type)))throw Error("Unexpected initial Pro consent")
+ // Simulate a site grant without the data grant. No device request may leave Firefox.
+ const originalRequest=browser.permissions.request
+ const originalFetch=window.fetch
+ let requested, sent=false
+ browser.permissions.request=async options=>{requested=options;return true}
+ window.fetch=async ()=>{sent=true;throw Error("Unexpected request")}
+ await window.rssProConnect()
+ browser.permissions.request=originalRequest
+ window.fetch=originalFetch
+ if(!requested?.origins?.length || !optional.every(type=>requested.data_collection.includes(type)) ||
+   sent || !document.querySelector("#proStatus").textContent.includes("paused"))throw Error("Firefox Pro consent gate failed")
  const result=await browser.runtime.sendMessage({action:"add",url:"${url}",folder:"Test"})
  if(result.error)throw Error(result.error)
  document.querySelector("#refresh").click()

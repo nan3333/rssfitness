@@ -29,9 +29,9 @@ export async function POST(request) {
 
 async function run(target) {
   try {
-    const count = await collectDue(target);
+    const result = await collectDue(target);
     return Response.json(
-      { count },
+      result,
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

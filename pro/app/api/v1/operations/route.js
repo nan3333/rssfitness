@@ -1,4 +1,4 @@
-import { lockStorage } from "../../../../lib/server/storage.js";
+import { lockState } from "../../../../lib/server/state-locks.js";
 import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
 import { HttpError, requireDeviceAccount } from "../../../../lib/server/auth.js";
 import { transaction } from "../../../../lib/server/db.js";
@@ -7,8 +7,8 @@ import { errorResponse, json, readJson } from "../../../../lib/server/http.js";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function validate(op) {
-  return op && uuid.test(op.id) && Number.isSafeInteger(op.sequence) && op.sequence > 0 &&
-    ["public", "private"].includes(op.feedKind) && uuid.test(op.feedId) &&
+  return op && typeof op.id === "string" && uuid.test(op.id) && Number.isSafeInteger(op.sequence) && op.sequence > 0 &&
+    ["public", "private"].includes(op.feedKind) && typeof op.feedId === "string" && uuid.test(op.feedId) &&
     typeof op.itemId === "string" && op.itemId.length > 0 && op.itemId.length <= 512 &&
     ["read", "star"].includes(op.field) && typeof op.value === "boolean";
 }
@@ -16,14 +16,17 @@ function validate(op) {
 export async function POST(request) {
   try {
     const identity = await requireDeviceAccount(request, { entitlement: true });
-    const body = await readJson(request, 48_000);
+    const body = await readJson(request, 512_000);
     if (!Array.isArray(body?.operations) || body.operations.length < 1 || body.operations.length > 100 || !body.operations.every(validate))
       return json({ error: "INVALID_OPERATIONS" }, 400);
 
     const result = await transaction(async (client) => {
-      if (body.operations.some(op => op.feedKind === "private")) await lockStorage(client, identity.accountId);
+      await lockState(client, identity.accountId, {
+        privateFeed: body.operations.some(op => op.feedKind === "private"),
+        publicIds: body.operations.filter(op => op.feedKind === "public").map(op => op.feedId),
+      });
       const device = await client.query(
-        "SELECT last_device_sequence FROM devices WHERE account_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT last_device_sequence FROM devices WHERE account_id = $1 AND id = $2 AND revoked_at IS NULL FOR UPDATE",
         [identity.accountId, identity.deviceId],
       );
       if (!device.rows[0]) throw new HttpError(401, "DEVICE_SESSION_INVALID");
@@ -31,12 +34,16 @@ export async function POST(request) {
       const changes = [];
       for (const op of body.operations) {
         const duplicate = await client.query(
-          `SELECT account_sequence, device_sequence FROM sync_operations
+          `SELECT account_sequence, device_sequence, operation->>'kind' AS kind FROM sync_operations
            WHERE account_id = $1 AND device_id = $2 AND operation_id = $3`,
           [identity.accountId, identity.deviceId, op.id],
         );
         if (duplicate.rows[0]) {
-          changes.push({ id: op.id, cursor: duplicate.rows[0].account_sequence, duplicate: true });
+          const prior = duplicate.rows[0];
+          if (Number(prior.device_sequence) !== op.sequence)
+            throw new HttpError(409, "DEVICE_SEQUENCE_MISMATCH");
+          changes.push({ id: op.id, cursor: prior.account_sequence, duplicate: true,
+            ...(prior.kind === "article_unavailable" && { conflict: "ARTICLE_NOT_IN_LIBRARY" }) });
           continue;
         }
         if (op.sequence !== expectedSequence)
@@ -55,12 +62,12 @@ export async function POST(request) {
                WHERE f.account_id = $1 AND f.id = $2 AND f.removed_at IS NULL AND ${privateFeedFilter()} AND e.item_id = $3`,
               [identity.accountId, op.feedId, op.itemId],
             );
-        if (!membership.rowCount) throw new HttpError(404, "ARTICLE_NOT_IN_LIBRARY");
-
-        const operation = {
-          kind: "set_entry_state", feedKind: op.feedKind, feedId: op.feedId,
+        // A missing article is terminal for this edit. Consume its sequence
+        // exactly once, without storing the removed article or requested state.
+        const operation = membership.rowCount ? {
+          kind: "set_entry_state", feedKind: op.feedKind, feedId: op.feedId.toLowerCase(),
           itemId: op.itemId, field: op.field, value: op.value,
-        };
+        } : { kind: "article_unavailable" };
         const accepted = await client.query(
           `INSERT INTO sync_operations
              (account_id, device_id, operation_id, device_sequence, operation)
@@ -69,6 +76,11 @@ export async function POST(request) {
           [identity.accountId, identity.deviceId, op.id, op.sequence, JSON.stringify(operation)],
         );
         const cursor = accepted.rows[0].account_sequence;
+        if (!membership.rowCount) {
+          changes.push({ id: op.id, cursor, duplicate: false, conflict: "ARTICLE_NOT_IN_LIBRARY" });
+          expectedSequence++;
+          continue;
+        }
         const table = op.feedKind === "public" ? "public_entry_state" : "private_entry_state";
         const field = op.field === "read" ? "is_read" : "is_starred";
         const revision = op.field === "read" ? "read_revision" : "star_revision";

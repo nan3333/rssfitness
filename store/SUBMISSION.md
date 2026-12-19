@@ -1,31 +1,88 @@
-# RSS fitness store worksheet
+# Browser store answers · RSS fitness 0.5.1
 
-Use [the listing](LISTING.md) for descriptions, links and reviewer steps. Select the free desktop extension option. The current build has no account, purchases, ads or sync. Reserve rights to project code. Choose a proprietary or all-rights-reserved option where offered. Keep third-party terms intact.
+Use the [listing](LISTING.md) for public copy, screenshots and private test steps. These answers describe the production-targeted desktop packages. Hold submission until Pro and the updated policy are live and the reviewer login works. Never paste credentials into the listing, source archive, issue tracker or this file.
 
-## Suggested form answers
+## Common fields
 
-**Single purpose** — Follow user-selected RSS and Atom feeds and read their articles in a local inbox.
+| Field | Suggested answer |
+| --- | --- |
+| Product and language | RSS fitness · English (US) |
+| Price | Free to install and read locally. Optional paid Pro and Pro Plus subscriptions for hosted collection, web reading and sync. |
+| Account required | No for local reading. Yes for paid functionality. |
+| Payment required for additional features | Yes. Paid plans use the RSS fitness website with Stripe Checkout and billing management. |
+| Advertising or tracking | No ads or analytics in the extension. No sale of data or advertising profiles. |
+| Homepage | https://rss.fitness/ |
+| Privacy policy | https://rss.fitness/privacy.html |
+| Support | https://rss.fitness/support · support@rss.fitness for private requests |
+| License | Proprietary, all rights reserved. Third-party notices are bundled. |
+| Search terms where supported | RSS reader, Atom feeds, OPML, offline reading, feed reader |
 
-**Alarms** — Check which subscriptions need refreshing while the browser runs and periodically clean up old local content.
+**Single purpose**
 
-**Optional HTTP and HTTPS access** — Users choose arbitrary publishers. Read feed discovery links, download subscribed feeds and retrieve linked articles. Users can approve individual sites or grant broad access. The extension does not inject scripts into tabs or request the history API.
+Follow RSS and Atom subscriptions and read their articles in one inbox, with optional synchronization of that inbox across devices.
 
-**Remote code** — No. Parsing and rendering code ships in the extension. It treats downloaded XML and HTML as data. The reader renders a restricted set of elements.
+**Alarms permission**
 
-**Data use** — Subscriptions, article content, preferences and reading activity stay in the profile unless the user exports them. No developer backend receives the library. There is no analytics, advertising, resale or credit evaluation. Subscribed URLs are requested directly from publishers in the background. Article and image requests may reach other hosts. Hosts receive normal network metadata including IP addresses. Feed URLs may contain private tokens. Images can send cookies depending on browser settings. See [privacy](https://rss.fitness/privacy.html).
+Check for due feeds and pending sync work while the browser is running. Schedule daily cleanup of older local content. Alarms run periodically, with local feeds normally refreshed about once an hour.
 
-## Store decisions
+**Optional site permissions for HTTP and HTTPS**
 
-- **Chrome** — Use the Chrome ZIP, 128 px icon, two 1280 × 800 screenshots and 440 × 280 tile. Review [Privacy practices](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy) and [user data FAQ](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). For questions about data handled, include website content and selected URLs under web history. Distinguish local processing from transmission. Describe publisher requests above. Check the actual wording before certifying.
-- **Firefox** — Use the Firefox ZIP and matching source ZIP. Include the rebuild instructions from the listing. The build modifies Mozilla Readability at bundle time to use DOM copies on a detached document. Firefox declares required browsingActivity for recurring URL requests. This is a conservative classification of background refresh. Verify it against [Mozilla consent guidance](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) and the install prompt. Never describe this as inspecting general browsing history.
-- **Edge** — Use the Edge ZIP and 300 px icon. Copy the permission and data descriptions above into [Partner Center](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/publish/publish-extension). Verify the manifest-derived fields and use screenshots from the target browser if requested.
-- **Safari** — The Safari ZIP contains web extension resources. Follow [Apple packaging guidance](https://developer.apple.com/safari/extensions/) to create a signed containing app. Test permissions, background refresh, IndexedDB, downloads and article rendering on each intended device before selecting platforms. Prepare device screenshots and complete App Privacy for the actual wrapper and any included SDKs.
+Users can subscribe to any publisher. We need site access to discover feed links, retrieve feeds and load linked articles. Users can grant access per site or allow all sites. Connecting Pro also requires access to https://rss.fitness/ for device authorization and library sync. The extension does not inject scripts into tabs or read the browser’s history database.
 
-## Manual release gates
+**Remote code**
 
-- [ ] Confirm publisher identity, trader status where applicable, contact details, distribution countries, account security and support links. Check the live privacy page against this exact build.
-- [ ] In a clean profile decline Standard access. Verify a clear recovery path. Choose Privacy, deny a new site, then approve it and verify refresh. Test cross-domain feed discovery and linked articles. Check the image defaults.
-- [ ] Switch from Standard to Privacy with two subscriptions. Verify broad access is gone in browser settings and existing sites refresh. If grants were dropped, test the batch recovery prompt. Revoke a site externally and confirm recovery.
-- [ ] Restart, suspend and resume the browser. Check scheduled refresh, offline stored text, keyboard-only navigation and screen reader output. Restore a disposable backup to a separate profile. Keep real backups private.
-- [ ] Verify checksums and stable IDs for the exact packages. Compare the installed version with the listing. Check the final signed update path when a signed predecessor exists.
-- [ ] Obtain explicit launch approval before submitting. Keep the website badges pending until public store URLs work.
+No. The extension ships its executable logic in the package. Remote feed XML, article HTML, images, media and Pro API responses are data. Article rendering uses an allowlist. Sign-in and billing open on the web.
+
+**Data use**
+
+The free library stays in the browser unless the user exports it or chooses to import feeds into Pro. The extension requests feeds and articles directly from publishers. Publishers, redirects and media hosts may see URLs, IP addresses and request metadata. Feed links can contain access tokens. Images and media may carry cookies. The user controls site access, article retrieval and image loading.
+
+Connecting Pro exchanges device codes and tokens, loads the account profile and downloads the Pro library. Confirmed imports send selected feed URLs, titles, folders, item IDs, read status and stars. Sync sends later changes including ordering. The service collects subscribed articles. Public sources and articles are shared. Private feed addresses and bearer credentials are encrypted for the account and decrypted during collection. Clerk handles web identity and Stripe handles web payments. We use the data for the reader, authentication and subscription access. We do not sell it or use it for ads or credit decisions.
+
+## Chrome Web Store
+
+Upload **chrome.zip** using the versioned filename. Use icon128.png and both screenshots. The small tile is optional. Suggested category is News & Weather if offered, otherwise a matching reading or productivity category. Use the manifest summary wherever locked.
+
+For [Privacy practices](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy) paste the explanations above. The following selections also apply to Edge where the form matches. Include optional features when answering. Review the [Chrome data definitions](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq).
+
+| Data category | Suggested selection and explanation |
+| --- | --- |
+| Personally identifiable information | Yes. Account and device identifiers, profile name and optional avatar. |
+| Authentication information | Yes. Device authorization and sync tokens, private subscription URLs. |
+| Web history | Yes. User-selected feed URLs and requested article links. No general history access. |
+| User activity | Yes. Read status, stars and library changes synced for the reader. No keystroke or click analytics. |
+| Website content | Yes. Feed titles, entries, links, article text, images and media references. |
+| Financial and payment information | No for the extension. Checkout runs on the website. The service stores subscription and billing identifiers. |
+| Health, personal communications, location | No dedicated collection. The reader handles user-selected content. Confirm production logging and any IP-derived location processing before certifying. |
+
+Confirm limited use, permitted transfers, no unrelated uses and no credit decisions against actual provider practices. Put the paid demo credentials and private steps in [Test instructions](https://developer.chrome.com/docs/webstore/cws-dashboard-test-instructions). See [listing artwork](https://developer.chrome.com/docs/webstore/cws-dashboard-listing).
+
+## Microsoft Edge Add-ons
+
+Upload the versioned **edge.zip** in [Partner Center](https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension). Suggested category is News & Weather if available. Use icon300.png, both screenshots, the optional small tile and the search terms above. The short description comes from the manifest. No mature material is bundled. Users select their own publishers.
+
+Use the common purpose and permission text, remote code **No**, privacy policy **Yes** and the data table above. Use the private reviewer steps and credentials in certification notes. Confirm market selection before making the listing public.
+
+## Firefox Add-ons
+
+Upload the versioned **firefox.zip** and the matching **source.zip** in the source field. Choose desktop Firefox 142+, suggested category Feeds, News & Blogging. Use the short description and long description above. Disclose paid features, privacy policy and third-party services. Include the source review instructions, private test steps and paid test credentials in reviewer-only fields. Keep the manifest ID stable.
+
+| Native data consent | Reason |
+| --- | --- |
+| Required `browsingActivity` | User-selected feed, article and resource addresses are requested from publishers, including background refresh. |
+| Optional `authenticationInfo` and `personallyIdentifyingInfo` | Pro device authorization, account identity, private feed credentials and profile. |
+| Optional `websiteActivity` and `websiteContent` | Pro reading state, stars, feed metadata and synced library content. |
+
+Verify the native prompt on a fresh install and upgrade. Decline Pro, verify local reading, reconnect, then withdraw a data permission in about:addons. Confirm the extension stops sending Pro API requests. Withdrawing browser consent does not remove server subscriptions. See [Firefox consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/) and [review policies](https://extensionworkshop.com/documentation/publish/add-on-policies/).
+
+## Safari and App Store Connect
+
+The versioned **safari.zip** is input for [Apple’s web extension packager](https://developer.apple.com/safari/extensions/). Package and test the containing app before submitting. Suggested name is RSS fitness, subtitle **RSS and Atom in one inbox**, category News, keywords **rss,atom,feeds,reader,opml,offline,articles**. Use the shared description only if its features match the final app. Capture device-specific screenshots and supply the app icon and private review login.
+
+Draft [App Privacy](https://developer.apple.com/app-store/app-privacy-details/) answers for a wrapper with Pro enabled are data collected **Yes**, purpose **App Functionality**, linked to account **Yes** for sync, tracking **No** if confirmed for all SDKs. Review user ID, device ID, name, email, profile image, browsing history, product interaction, other user content and purchase history against the final app. Check any logging, SDK diagnostics and sign-in methods separately. Card details stay with the payment provider.
+
+Hold for a storefront-specific [purchase review](https://developer.apple.com/app-store/review/guidelines/) under sections 3.1.1–3.1.3. The current extension can direct users to web plans. Verify eligibility or adapt the sign-up and purchase flow. Confirm account deletion and sign-in requirements for the wrapper. Do not assume the reader exception applies.
+
+## Publisher decisions before submission
+
+Confirm the publisher’s legal identity, trader status where applicable, verified private support contact, regions, age ratings and any required declarations. Provision a dedicated non-admin reviewer account for each store with synthetic data, access lasting through review, a tested login path and no real payment method. Keep secrets in private review fields and rotate after review.

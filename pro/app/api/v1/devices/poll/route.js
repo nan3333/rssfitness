@@ -32,6 +32,8 @@ export async function POST(request) {
       if (!row.approved_account_id) return { pending: true };
 
       await client.query("SELECT set_config('app.account_id', $1, true)", [row.approved_account_id]);
+      const account = await client.query("SELECT 1 FROM accounts WHERE id=$1 AND deleted_at IS NULL", [row.approved_account_id]);
+      if (!account.rows.length) return { error: "INVALID_DEVICE_AUTHORIZATION" };
       const device = await client.query(
         `INSERT INTO devices (account_id, label, platform)
          VALUES ($1, $2, $3) RETURNING id`,

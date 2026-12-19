@@ -21,6 +21,8 @@ export async function POST(request) {
   try {
     const { accountId } = await requireAccount(request, { entitlement: true });
     const body = await readJson(request, 1_000_000);
+    if (body?.expectedAccountId !== undefined && body.expectedAccountId !== accountId)
+      return json({ error: "ACCOUNT_CHANGED" }, 409);
     if (!Array.isArray(body?.feeds) || body.feeds.length < 1 || body.feeds.length > tiers.plus.feedLimit)
       return json({ error: "INVALID_FEED_SELECTION" }, 400);
     const feeds = body.feeds.map((feed) => {
@@ -36,10 +38,11 @@ export async function POST(request) {
       };
     });
 
-    const imported = await transaction(async (client) => {
+    const { imported, dispatch } = await transaction(async (client) => {
       await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
       const { remaining } = await feedCapacity(client, accountId);
       const result = [];
+      const dispatch = [];
       let addedCount = 0;
       for (const feed of feeds) {
         const catalog = await client.query(
@@ -85,8 +88,10 @@ export async function POST(request) {
            ON CONFLICT (account_id, feed_id, item_id) DO UPDATE SET
              is_read = public_entry_state.is_read AND EXCLUDED.is_read,
              is_starred = public_entry_state.is_starred OR EXCLUDED.is_starred,
-             updated_at = now()`,
-          [accountId, feedId, JSON.stringify(feed.states.map((s) => ({ item_id: s.itemId, is_read: s.read, is_starred: s.starred })))],
+             updated_at = now()
+           WHERE NOT $4::boolean`,
+          [accountId, feedId, JSON.stringify(feed.states.map((s) => ({ item_id: s.itemId, is_read: s.read, is_starred: s.starred }))),
+            body.expectedAccountId !== undefined],
         );
         await client.query(
           `INSERT INTO public_feed_jobs (feed_id) VALUES ($1)
@@ -94,10 +99,11 @@ export async function POST(request) {
           [feedId],
         );
         result.push({ feedId, url: feed.url });
+        if (!isActive || body.expectedAccountId === undefined) dispatch.push(feedId);
       }
-      return result;
+      return { imported: result, dispatch };
     }, { accountId });
-    scheduleCollection(accountId, imported.map(feed => feed.feedId));
+    if (dispatch.length) scheduleCollection(accountId, dispatch);
     return json({ feeds: imported }, 201);
   } catch (error) {
     if (error?.message === "PRIVATE_FEED_REQUIRED")

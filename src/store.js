@@ -211,66 +211,145 @@ export function configure(value) {
   );
 }
 
-export function putProSource(accountId, sourceUrl, feedId, kind = "public") {
-  return transact((_, tx) => tx.objectStore("proCache").put({ sourceUrl, feedId, kind }, [accountId, "source", sourceUrl]));
+// Compare within the write transaction. A late reply for a previous device or
+// access token must never overwrite (or sign out) the current connection.
+async function proWrite(expected, write) {
+  let matched = false;
+  await transact((_, tx) => {
+    const auth = tx.objectStore("proAuth").get("session");
+    auth.onsuccess = () => {
+      const current = auth.result;
+      if (!expected && current) return;
+      if (expected && (!current ||
+          expected.accountId !== current.accountId ||
+          expected.deviceId !== current.deviceId ||
+          expected.accessToken !== current.accessToken)) return;
+      matched = true;
+      write(tx);
+    };
+  });
+  if (!matched) throw Error("Pro session changed. Refresh the reader and try again.");
+}
+
+export function putProSource(session, sourceUrl, feedId, kind = "public") {
+  return proWrite(session, tx => tx.objectStore("proCache").put({ sourceUrl, feedId, kind }, [session.accountId, "source", sourceUrl]));
 }
 export function proFeedMap(accountId, sourceUrl) {
   return transact((_, tx) => tx.objectStore("proCache").get([accountId, "source", sourceUrl]), "readonly");
 }
-export function removeProSource(accountId, sourceUrl) {
-  return transact((_, tx) => tx.objectStore("proCache").delete([accountId, "source", sourceUrl]));
+export function removeProSource(session, sourceUrl) {
+  return proWrite(session, tx => tx.objectStore("proCache").delete([session.accountId, "source", sourceUrl]));
 }
 export async function getProFeedLimit(accountId) {
   return (await transact((_, tx) => tx.objectStore("proSync").get("limit:" + accountId), "readonly")).result ?? 100;
 }
-export function replaceProLibrary(accountId, library) {
-  return transact((_, tx) => {
-    tx.objectStore("proSync").put(library.feedLimit ?? 100, "limit:" + accountId);
-    const cache = tx.objectStore("proCache");
-    const range = IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"], false, false);
-    const previous = cache.getAll(range);
-    previous.onsuccess = () => {
-      const oldByFeed = new Map(previous.result.map((feed) => [feed.pro.feedId, feed]));
-      for (const feed of previous.result) cache.delete([accountId, "feed", feed.pro.feedId]);
-      for (const feed of normalizeLibrary(library, accountId)) {
-        const old = oldByFeed.get(feed.pro.feedId);
-        feed.photos = old?.photos;
-        feed.reading = old?.reading;
-        const previousItems = new Map(old?.items.map(item => [item.id, item]));
-        for (const item of feed.items) {
-          const prior = previousItems.get(item.id);
-          if (prior?.link === item.link && prior?.full) {
-            item.full = prior.full;
-            item.cached = prior.cached;
-          }
-          if (prior && item.read === prior.read && item.star === prior.star)
-            item.changed = prior.changed;
-        }
-        cache.put(feed, [accountId, "feed", feed.pro.feedId]);
-      }
+export function replaceProLibrary(session, library) {
+  const { accountId } = session;
+  const normalized = normalizeLibrary(library, accountId);
+  return proWrite(session, tx => {
+    // If an edit landed while fetching pages, preserve its optimistic mirror
+    // until the next push. A snapshot must never overwrite unsent work.
+    const pending = tx.objectStore("proOutbox").count(outboxRange(accountId));
+    pending.onsuccess = () => {
+      if (pending.result) return;
+      installLibrary(tx, accountId, library, normalized);
     };
   });
 }
-export function enqueueProOperations(accountId, payloads) {
-  const operations = [];
-  return transact((_, tx) => {
-    const state = tx.objectStore("proSync");
-    const key = "state:" + accountId;
-    const read = state.get(key);
-    read.onsuccess = () => {
-      const current = read.result || { cursor: "0", deviceSequence: 0 };
-      let sequence = current.deviceSequence;
-      for (const payload of payloads) {
-        const operation = { ...payload, id: crypto.randomUUID(), sequence: ++sequence };
-        operations.push(operation);
-        tx.objectStore("proOutbox").put({ ...operation, accountId }, [accountId, operation.id]);
+function installLibrary(tx, accountId, library, normalized) {
+  tx.objectStore("proSync").put(library.feedLimit ?? 100, "limit:" + accountId);
+  const cache = tx.objectStore("proCache");
+  // Update source mappings in the same transaction as the snapshot. A web
+  // subscription matching a local public URL should suppress local polling.
+  const active = new Set(normalized.map(feed => feed.pro.feedId));
+  const links = cache.getAll(IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"]));
+  links.onsuccess = () => {
+    for (const row of links.result)
+      if (!active.has(row.feedId)) cache.delete([accountId, "source", row.sourceUrl]);
+    for (const {sourceUrl, pro: {feedId, kind}} of normalized)
+      if (kind === "public" && sourceUrl)
+        cache.put({ sourceUrl, feedId, kind }, [accountId, "source", sourceUrl]);
+  };
+  const range = IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"]);
+  const previous = cache.getAll(range);
+  previous.onsuccess = () => {
+    const oldByFeed = new Map(previous.result.map((feed) => [feed.pro.feedId, feed]));
+    for (const feed of previous.result) cache.delete([accountId, "feed", feed.pro.feedId]);
+    for (const feed of normalized) {
+      const old = oldByFeed.get(feed.pro.feedId);
+      feed.photos = old?.photos;
+      feed.reading = old?.reading;
+      const previousItems = new Map(old?.items.map(item => [item.id, item]));
+      for (const item of feed.items) {
+        const prior = previousItems.get(item.id);
+        if (prior?.link === item.link && prior?.full) {
+          item.full = prior.full;
+          item.cached = prior.cached;
+        }
+        if (prior && item.read === prior.read && item.star === prior.star)
+          item.changed = prior.changed;
       }
-      state.put({ ...current, deviceSequence: sequence }, key);
-    };
-  }).then(() => operations);
+      cache.put(feed, [accountId, "feed", feed.pro.feedId]);
+    }
+  };
 }
-export async function enqueueProOperation(accountId, payload) {
-  return (await enqueueProOperations(accountId, [payload]))[0];
+// One transaction spans the optimistic mirror, outbox and sequence counter,
+// including multi-feed actions and conditional undo.
+export function changeItems(changes, field, value, stamp, expected) {
+  const groups = new Map();
+  let accountId;
+  for (const { feed, i } of changes) {
+    if (feed.pro) {
+      accountId ??= feed.pro.accountId;
+      if (!accountId || accountId !== feed.pro.accountId)
+        throw Error("Cannot combine changes from different accounts.");
+    }
+    if (!groups.has(feed.url)) groups.set(feed.url, { feed, ids: new Set() });
+    groups.get(feed.url).ids.add(i.id);
+  }
+  let queued = false;
+  function write(tx) {
+    const sync = tx.objectStore("proSync");
+    const key = "state:" + accountId;
+    let counter;
+    if (accountId) {
+      const state = sync.get(key);
+      state.onsuccess = () => { counter = state.result || { deviceSequence: 0 }; };
+    }
+    for (const { feed, ids } of groups.values()) {
+      const store = tx.objectStore(feed.pro ? "proCache" : "feeds");
+      const cacheKey = feed.pro && [accountId, "feed", feed.pro.feedId];
+      const request = store.get(cacheKey || feed.url);
+      request.onsuccess = () => {
+        const current = request.result;
+        if (!current) return;
+        for (const item of current.items) {
+          if (!ids.has(item.id) || (expected && item.changed !== expected)) continue;
+          item[field] = value;
+          item.changed = stamp;
+          if (!feed.pro) continue;
+          const operation = {
+            id: crypto.randomUUID(), sequence: ++counter.deviceSequence, accountId,
+            feedKind: feed.pro.kind, feedId: feed.pro.feedId, itemId: item.id,
+            field, value: Boolean(value),
+          };
+          tx.objectStore("proOutbox").put(operation, [accountId, operation.id]);
+          queued = true;
+        }
+        if (feed.pro) {
+          sync.put(counter, key);
+          store.put(current, cacheKey);
+        } else store.put(current);
+      };
+    }
+  }
+  if (!accountId) return transact((_, tx) => write(tx));
+  return navigator.locks.request("rssfitness-edits", async () => {
+    const session = await getProSession();
+    if (session?.accountId !== accountId) throw Error("Pro account changed. Reload the reader.");
+    await proWrite(session, write);
+    return queued;
+  });
 }
 
 export async function getProSources(accountId) {
@@ -285,26 +364,11 @@ export async function getProState(accountId) {
   return row.result || { cursor: "0", deviceSequence: 0 };
 }
 
-export async function updateProItem(accountId, feedId, itemId, field, value) {
-  return transact((_, tx) => {
-    const cache = tx.objectStore("proCache");
-    const key = [accountId, "feed", feedId];
-    const row = cache.get(key);
-    row.onsuccess = () => {
-      const feed = row.result;
-      const item = feed?.items.find((entry) => entry.id === itemId);
-      if (!item) return;
-      item[field] = value;
-      cache.put(feed, key);
-    };
-  });
-}
-
 export async function getProSession() {
   return (await transact((_, tx) => tx.objectStore("proAuth").get("session"), "readonly")).result;
 }
-export function saveProSession(session, { offerImport = false } = {}) {
-  return transact((_, tx) => {
+export function saveProSession(session, { expected, offerImport = false } = {}) {
+  return proWrite(expected, tx => {
     tx.objectStore("proAuth").put(session, "session");
     if (offerImport)
       tx.objectStore("proSync").put(true, "import:" + session.deviceId);
@@ -321,32 +385,46 @@ export async function takeImportOffer(deviceId) {
   });
   return pending.result;
 }
-export function clearProSession() {
-  return transact((_, tx) => tx.objectStore("proAuth").delete("session"));
-}
-export function putProOperation(accountId, operation) {
-  return transact((_, tx) =>
-    tx.objectStore("proOutbox").put({ ...operation, accountId }, [accountId, operation.id]),
-  );
-}
+const outboxRange = accountId => IDBKeyRange.bound([accountId, ""], [accountId, "\uffff"]);
 export async function getProOperations(accountId, limit = 100) {
   const result = await transact(
-    (_, tx) => tx.objectStore("proOutbox").getAll(IDBKeyRange.bound([accountId, ""], [accountId, "\uffff"], false, false)),
+    (_, tx) => tx.objectStore("proOutbox").getAll(outboxRange(accountId)),
     "readonly",
   );
   return result.result.sort((a, b) => a.sequence - b.sequence).slice(0, limit);
 }
-export function removeProOperation(accountId, operationId) {
-  return transact((_, tx) => tx.objectStore("proOutbox").delete([accountId, operationId]));
+export async function acknowledgeProOperations(session, changes) {
+  let acknowledged = false;
+  await proWrite(session, tx => {
+    const outbox = tx.objectStore("proOutbox");
+    const sync = tx.objectStore("proSync");
+    const key = "cursor:" + session.accountId;
+    const previous = sync.get(key);
+    previous.onsuccess = () => {
+      // Replays after a lost response still advance our last committed cursor.
+      // Other devices can create gaps in the server's sequence.
+      if (BigInt(changes[0].cursor) <= BigInt(previous.result ?? 0)) return;
+      for (const change of changes) outbox.delete([session.accountId, change.id]);
+      sync.put(changes.at(-1).cursor, key);
+      if (changes.some(change => change.conflict))
+        sync.put(true, "conflict:" + session.accountId);
+      acknowledged = true;
+    };
+  });
+  if (!acknowledged) throw Error("Pro did not confirm all changes. They will be retried.");
 }
-export function getProCursor(accountId) {
-  return transact((_, tx) => tx.objectStore("proSync").get("cursor:" + accountId), "readonly");
+export async function takeProConflict(session) {
+  let found;
+  await proWrite(session, tx => {
+    const sync = tx.objectStore("proSync");
+    const key = "conflict:" + session.accountId;
+    found = sync.get(key);
+    sync.delete(key);
+  });
+  return found.result;
 }
-export function setProCursor(accountId, cursor) {
-  return transact((_, tx) => tx.objectStore("proSync").put(cursor, "cursor:" + accountId));
-}
-export function clearProLocal() {
-  return transact((_, tx) => {
+export function clearProLocal(session) {
+  return proWrite(session, tx => {
     for (const name of ["proAuth", "proCache", "proOutbox", "proSync"])
       tx.objectStore(name).clear();
   });

@@ -123,6 +123,10 @@ const host = {
       notify(e.reason.message),
     );
     window.addEventListener("rss-library-changed", reload);
+    window.addEventListener("rss-pro-conflict", () => {
+      notify("Some changes could not be applied because articles were removed from your Pro library.");
+      reload();
+    });
     api.runtime.onMessage.addListener((m) => {
       if (m.action === "changed") reload();
       if (m.action === "pro-signed-out" || m.action === "pro-session-invalid")
@@ -156,30 +160,11 @@ const host = {
     return { full };
   },
   async change(changes, field, val, stamp, expected) {
-    const byFeed = new Map(),
-      applied = new Set();
-    for (const { feed, i } of changes) {
-      if (!byFeed.has(feed.url)) byFeed.set(feed.url, new Set());
-      byFeed.get(feed.url).add(i.id);
-    }
-    await db.update(byFeed.keys(), (f) => {
-      if (!f) return;
-      for (const i of f.items)
-        if (
-          byFeed.get(f.url).has(i.id) &&
-          (!expected || i.changed === expected)
-        ) {
-          i[field] = val;
-          i.changed = stamp;
-          applied.add(f.url + "\n" + i.id);
-        }
-      return f;
-    });
-    const remoteChanges = changes.filter(
-      ({ feed, i }) => feed.pro && applied.has(feed.url + "\n" + i.id),
-    );
-    if (remoteChanges.length)
-      await globalThis.rssProSync.queueChanges(remoteChanges, field, val);
+    const queued = await db.changeItems(changes, field, val, stamp, expected);
+    if (queued)
+      globalThis.rssProSync.syncNow().catch(() => {
+        // The operation is durable. Background sync retries when available.
+      });
   },
   async refresh(feed) {
     if (feed) await grant([feed]);

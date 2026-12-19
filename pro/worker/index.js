@@ -20,8 +20,10 @@ if (!process.env.DATABASE_URL_WORKER) {
 } else {
   while (!stopping) {
     try {
-      const count = await collectBatch();
-      if (!count) await pause(3_000);
+      const result = await collectBatch();
+      if (!result.count) await pause(3_000);
+      else if (result.failed) console.warn("Collection incomplete", result);
+      else console.info("Collection completed", result);
     } catch (error) {
       const code = error?.message === "WORKER_DATABASE_UNAVAILABLE" ? error.message : "WORKER_BATCH_FAILED";
       console.warn("Collector batch failed", { code });

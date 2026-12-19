@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { auth } from "@clerk/nextjs/server";
 import BillingControls from "./billing-controls.jsx";
+import { SwitchAccount } from "../switch-account.jsx";
 
 const configured = Boolean(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY,
@@ -56,6 +57,8 @@ export default async function AccountPage() {
             : "Manage your RSS fitness Pro subscription."}
         </p>
         <BillingControls configured={billingConfigured} />
+        <p><Link href="/support">Private help, data requests and subscription terms</Link></p>
+        <SwitchAccount />
       </section>
     </main>
   );

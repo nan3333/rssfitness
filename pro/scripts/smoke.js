@@ -52,6 +52,12 @@ try {
   }
   assert.equal(home?.status, 200);
   assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+  const support = await get("/support");
+  assert.equal(support.status, 200);
+  const supportPage = await support.text();
+  for (const phrase of ["Terms and private support", "mailto:support@rss.fitness",
+      "pay in advance", "do not refund", "six months", "30 days", "100 active feeds"])
+    assert.ok(supportPage.includes(phrase), phrase);
   // Check the HTML before any JavaScript runs, including on the authenticated app route.
   const robots = await get("/robots.txt");
   assert.equal(robots.status, 200);

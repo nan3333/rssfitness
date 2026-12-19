@@ -166,6 +166,15 @@ export function ReaderArticle({ row, host, preferences, toggle }) {
       {!host.readOnly && <button onClick={() => toggle(row, "read")}>
         {i.read ? "Mark unread" : "Mark read"}
       </button>}
+      {!host.cloud && !host.readOnly && feed.pro && (
+        <div className="offlineEntry">
+          <button aria-pressed={i.star} onClick={() => toggle(row, "star")}>
+            {i.star ? "Unstar offline entry" : "Star for offline reading"}
+          </button>
+          <p>Stars keep feed text in this extension while connected to your account.
+            Images, video and audio may need a connection. Signing out clears the offline copy.</p>
+        </div>
+      )}
     </div>
   );
 }

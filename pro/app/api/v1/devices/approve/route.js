@@ -1,15 +1,12 @@
-import { createHash } from "node:crypto";
+import { pairingRequest } from "../../../../../lib/server/pairing.js";
 import { requireClerkAccount } from "../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../lib/server/db.js";
-import { errorResponse, json, readJson } from "../../../../../lib/server/http.js";
+import { errorResponse, json } from "../../../../../lib/server/http.js";
 
 export async function POST(request) {
   try {
-    const { accountId } = await requireClerkAccount({ entitlement: true });
-    const body = await readJson(request, 2_000);
-    const code = typeof body?.userCode === "string" ? body.userCode.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
-    if (!/^[A-Z2-9]{10}$/.test(code)) return json({ error: "INVALID_OR_EXPIRED_CODE" }, 400);
-    const hash = createHash("sha256").update(code.slice(0, 5) + "-" + code.slice(5)).digest();
+    const { accountId, subject } = await requireClerkAccount({ entitlement: true });
+    const hash = await pairingRequest(request, subject, true);
     const approved = await transaction(async (client) => {
       const result = await client.query(
         `UPDATE device_authorization_requests

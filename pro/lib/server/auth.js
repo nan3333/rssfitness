@@ -17,27 +17,30 @@ export async function clerkSubject() {
 }
 
 export async function resolveAccount(subject) {
-  const existing = await transaction(
-    async (client) => {
-      const result = await client.query(
-        "SELECT account_id FROM identity_links WHERE provider = 'clerk' AND subject = $1 LIMIT 1",
-        [subject],
-      );
-      return result.rows[0]?.account_id || null;
-    },
-    { identitySubject: subject },
-  );
-  if (existing) return existing;
-
-  const accountId = randomUUID();
   return transaction(
     async (client) => {
+      // Serialize first use and erasure for this identity, including a stale
+      // Clerk session that reaches the app after its account was removed.
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [subject]);
+      const removed = await client.query(
+        "SELECT 1 FROM erasure_receipts WHERE subject_digest = $1", [digest(subject)],
+      );
+      if (removed.rows.length) throw new HttpError(401, "ACCOUNT_UNAVAILABLE");
       const found = await client.query(
         "SELECT account_id FROM identity_links WHERE provider = 'clerk' AND subject = $1 LIMIT 1",
         [subject],
       );
-      if (found.rows[0]) return found.rows[0].account_id;
+      const accountId = found.rows[0]?.account_id ?? randomUUID();
+      await client.query("SELECT set_config('app.account_id', $1, true)", [accountId]);
+      if (found.rows[0]) {
+        // A web visit counts even if the subscription is no longer active.
+        const active = await client.query(
+          "UPDATE accounts SET last_interaction_at=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL RETURNING id",
+          [accountId],
+        );
+        if (!active.rows.length) throw new HttpError(401, "ACCOUNT_UNAVAILABLE");
+        return accountId;
+      }
       await client.query("INSERT INTO accounts (id) VALUES ($1)", [accountId]);
       await client.query(
         "INSERT INTO identity_links (provider, subject, account_id) VALUES ('clerk', $1, $2)",
@@ -46,7 +49,7 @@ export async function resolveAccount(subject) {
       await client.query("INSERT INTO entitlements (account_id) VALUES ($1)", [accountId]);
       return accountId;
     },
-    { identitySubject: subject, accountId },
+    { identitySubject: subject },
   );
 }
 
@@ -76,10 +79,21 @@ export async function requireDeviceAccount(request, { entitlement = false } = {}
     if (!row) return null;
     await client.query("SELECT set_config('app.account_id', $1, true)", [row.account_id]);
     const device = await client.query(
-      "SELECT 1 FROM devices WHERE account_id = $1 AND id = $2 AND revoked_at IS NULL LIMIT 1",
+      `SELECT 1 FROM devices d JOIN accounts a ON a.id=d.account_id
+       WHERE d.account_id=$1 AND d.id=$2 AND d.revoked_at IS NULL AND a.deleted_at IS NULL LIMIT 1`,
       [row.account_id, row.device_id],
     );
-    return device.rowCount ? row : null;
+    if (!device.rows.length) return null;
+    // Background library reads, profile pulls and token rotation are not
+    // evidence of use. Count an explicit device edit even when it hits 402.
+    if (["POST", "PATCH", "DELETE"].includes(request.method)) {
+      const updated = await client.query(
+        "UPDATE accounts SET last_interaction_at=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL RETURNING id",
+        [row.account_id],
+      );
+      if (!updated.rows.length) return null;
+    }
+    return row;
   });
   if (!found) throw new HttpError(401, "DEVICE_SESSION_INVALID");
   const { account_id: accountId, device_id: deviceId } = found;

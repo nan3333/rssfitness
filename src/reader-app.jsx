@@ -99,7 +99,7 @@ function Sidebar({ feeds, scope, go, settings, organize, readOnly }) {
           const label = (hidden ? "Expand " : "Collapse ") + g;
           const items = group.map((f) =>
             entry(
-              (f.error || f.pro?.failed ? "⚠ " : f.pro?.syncing ? "⟳ " : "") + f.title,
+              (f.pro?.paused ? "Paused · " : f.error || f.pro?.failed ? "⚠ " : f.pro?.syncing ? "⟳ " : "") + f.title,
               f.url,
               [f],
               g ? "child" : "",
@@ -159,12 +159,69 @@ function Timestamp({ value }) {
 }
 
 const defaults = { reading: "auto", photos: "always", shortcuts: "on" };
+
+// Search only the retained account snapshot. No queries or private article
+// bodies are sent to a server, written to search history or persisted in URLs.
+function searchRows(rows, { term, status, source, from, through }) {
+  const query = term.trim().toLocaleLowerCase();
+  const start = from ? new Date(from + "T00:00:00").getTime() : null;
+  const end = through ? new Date(through + "T23:59:59.999").getTime() : null;
+  return rows.filter(({ feed, i }) => {
+    if (!feed.pro || (source && feed.url !== source)) return false;
+    if (status === "read" && !i.read || status === "unread" && i.read ||
+        status === "star" && !i.star) return false;
+    if ((from || through) && !Number.isFinite(i.date)) return false;
+    if (from && i.date < start || through && i.date > end) return false;
+    return !query || [feed.title, i.title, i.body].some(text => text?.toLocaleLowerCase().includes(query));
+  });
+}
+
+function SearchDialog({ filters, feeds, apply }) {
+  const [from, setFrom] = useState(filters?.from || "");
+  return <dialog id="readerSearch" aria-labelledby="searchTitle">
+    <form onSubmit={event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      form.closest("dialog").close();
+      apply(Object.fromEntries(new FormData(form)));
+    }}>
+      <h2 id="searchTitle">Search and reading history</h2>
+      <p>Search synced feed text, titles and sources. History shows retained articles marked read, by publication date.</p>
+      <label>Find articles
+        <input name="term" type="search" maxLength={120} autoComplete="off" defaultValue={filters?.term} />
+      </label>
+      <label>Source
+        <select name="source" defaultValue={filters?.source}>
+          <option value="">All Pro feeds</option>
+          {feeds.filter(f => f.pro).map(f =>
+            <option key={f.url} value={f.url}>{f.folder && f.folder + " / "}{f.title}</option>)}
+        </select>
+      </label>
+      <label>Status
+        <select name="status" defaultValue={filters?.status}>
+          <option value="any">All articles</option>
+          <option value="read">Reading history</option>
+          <option value="unread">Unread</option>
+          <option value="star">Starred</option>
+        </select>
+      </label>
+      <label>Published from<input name="from" type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+      <label>Through<input name="through" type="date" min={from} defaultValue={filters?.through} /></label>
+      <footer>
+        <button className="primary">Show results</button>
+        <button type="button" onClick={event => event.currentTarget.closest("dialog").close()}>Cancel</button>
+      </footer>
+    </form>
+  </dialog>;
+}
+
 export function ReaderApp({ host, account, notice, extras }) {
   const readOnly = host.readOnly;
   const [feeds, setFeeds] = useState(null);
   const [error, setError] = useState("");
   const [scope, setScope] = useState("all");
   const [unread, setUnread] = useState(false);
+  const [search, setSearch] = useState(null);
   const [prefs, setPrefs] = useState(defaults);
   const [selected, select] = useState("");
   const [open, setOpen] = useState(() => host.initialArticle || "");
@@ -180,10 +237,12 @@ export function ReaderApp({ host, account, notice, extras }) {
   const feedsList = feeds || [];
   const active = feedsList.find((f) => f.url === scope);
   const groups = [...new Set(feedsList.map((f) => f.folder))].sort();
-  const rows = useMemo(
-    () => rowsFor(feeds || [], scope, unread, selected),
-    [feeds, scope, unread, selected],
-  );
+  const proAccount = !readOnly && feedsList.find(f => f.pro)?.pro.accountId;
+  const filters = proAccount && search?.account === proAccount ? search : null;
+  const rows = useMemo(() => filters
+    ? searchRows(rowsFor(feeds || [], "all", false, selected), filters)
+    : rowsFor(feeds || [], scope, unread, selected),
+    [feeds, scope, unread, selected, filters]);
   const count = rows.filter((row) => !row.i.read).length;
   const find = (selector) => root.current?.querySelector(selector);
   function notify(message, undo) {
@@ -243,6 +302,7 @@ export function ReaderApp({ host, account, notice, extras }) {
     setPrefs((prev) => ({ ...prev, [name]: value }));
   }
   function go(id) {
+    setSearch(null);
     setScope(id);
     setOpen("");
     select("");
@@ -450,7 +510,7 @@ export function ReaderApp({ host, account, notice, extras }) {
           <Sidebar {...{ feeds, scope, go, settings, organize, readOnly }} />
           <section aria-label="Articles">
             <div className="bar">
-              <h1 tabIndex={-1}>{heading}</h1>
+              <h1 tabIndex={-1}>{filters ? "Search results" : heading}</h1>
               <span id="count">{count} unread</span>
               <span className="space" />
               {!readOnly && <button
@@ -462,7 +522,12 @@ export function ReaderApp({ host, account, notice, extras }) {
               >
                 Edit feed
               </button>}
-              <button id="filter" aria-pressed={unread} onClick={filter}>
+              {proAccount && <button id="search" aria-haspopup="dialog" onClick={() => {
+                const dialog = find("#readerSearch");
+                dialog.showModal();
+                dialog.querySelector("input").focus();
+              }}>Search</button>}
+              <button id="filter" hidden={!!filters} aria-pressed={unread} onClick={filter}>
                 Unread only
               </button>
               {!readOnly && <button id="mark" disabled={!count} onClick={markAll}>
@@ -470,6 +535,14 @@ export function ReaderApp({ host, account, notice, extras }) {
               </button>}
             </div>
             <div id="warning" role="status">
+              {filters && <p>{rows.length} {rows.length === 1 ? "match" : "matches"}
+                {filters.term && " for “" + filters.term + "”"}
+                {filters.status !== "any" && " · " + ({read:"Reading history",unread:"Unread",star:"Starred"})[filters.status]}
+                {filters.source && " · " + (feeds.find(f => f.url === filters.source)?.title || "Removed feed")}
+                {filters.from && " · From " + filters.from}{filters.through && " · Through " + filters.through}
+                {" "}<button onClick={() => go("all")}>Clear search</button></p>}
+              {active?.pro?.paused && <p>Updates are paused. Choose your active feeds in
+                {" "}<a href={host.cloud ? "/pro/account" : "https://rss.fitness/pro/account"} target="_blank" rel="noopener noreferrer">Account and billing</a>.</p>}
               {syncing && <p>Subscription saved. Checking for articles…</p>}
               {active?.pro?.failed && <p>Check the feed URL or try refreshing. Pro will retry automatically.</p>}
               {feeds.some(f => f.pro?.storageBlocked &&
@@ -495,7 +568,7 @@ export function ReaderApp({ host, account, notice, extras }) {
             <div id="list" role="region" aria-label="Articles">
               {!rows.length && (
                 <div className="empty">
-                  <h2>{empty}</h2>
+                  <h2>{filters ? "No matching articles" : empty}</h2>
                   {!feeds.length ? (
                     <>
                       {extras?.empty}
@@ -516,7 +589,7 @@ export function ReaderApp({ host, account, notice, extras }) {
                       </button>
                     </>
                   ) : (
-                    unread && <button onClick={filter}>Show all items</button>
+                    !filters && unread && <button onClick={filter}>Show all items</button>
                   )}
                 </div>
               )}
@@ -609,6 +682,11 @@ export function ReaderApp({ host, account, notice, extras }) {
         }}
       />}
       {extras?.dialogs}
+      {proAccount && <SearchDialog key={proAccount + JSON.stringify(filters)} feeds={feedsList}
+        filters={filters} apply={values => {
+          go("all");
+          setSearch({ ...values, account: proAccount });
+        }} />}
     </div>
   );
 }

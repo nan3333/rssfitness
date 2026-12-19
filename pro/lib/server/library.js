@@ -5,22 +5,23 @@ import { privateFeedFilter } from "./private-secrets.js";
 const maxBytes = 4_000_000;
 export async function libraryFeeds(client, accountId) {
   const result = await client.query(
-    `SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,
+    `WITH active AS MATERIALIZED (SELECT public.active_feed_ids($1) AS id)
+     SELECT 'public' AS kind,m.feed_id,m.display_title,m.folder_id,f.title AS source_title,
             f.normalized_url AS source_url,false AS storage_blocked,
             j.available_at <= now() AS pending, f.checked_at IS NULL AS initial,
-            f.last_error_code IS NOT NULL AS failed
+            f.last_error_code IS NOT NULL AS failed, m.feed_id NOT IN (SELECT id FROM active) AS paused
        FROM public_feed_memberships m JOIN public_feeds f ON f.id=m.feed_id
        LEFT JOIN public_feed_jobs j ON j.feed_id=f.id
        WHERE m.account_id=$1 AND m.removed_at IS NULL
      UNION ALL
      SELECT 'private',p.id,p.display_title,p.folder_id,p.source_title,NULL,
             p.last_error_code = 'STORAGE_LIMIT', j.available_at <= now(),
-            p.checked_at IS NULL, p.last_error_code IS NOT NULL
+            p.checked_at IS NULL, p.last_error_code IS NOT NULL, p.id NOT IN (SELECT id FROM active)
        FROM private_feeds p LEFT JOIN private_feed_jobs j ON j.account_id=p.account_id AND j.feed_id=p.id
        WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()}`,
     [accountId],
   );
-  return result.rows;
+  return result.rows.map(row => row.paused ? { ...row, pending: false, initial: false, failed: false } : row);
 }
 
 export async function libraryPage(client, accountId, cursor) {
@@ -54,7 +55,9 @@ export async function libraryPage(client, accountId, cursor) {
       SELECT m.feed_id,e.item_id,'public' AS kind
       FROM public_feed_memberships m
       CROSS JOIN LATERAL (
-        (SELECT item_id FROM public_entries WHERE feed_id=m.feed_id ORDER BY first_seen_at DESC,item_id LIMIT 100)
+        (SELECT item_id FROM public_entries WHERE feed_id=m.feed_id
+          AND m.feed_id IN (SELECT public.active_feed_ids($1))
+          ORDER BY first_seen_at DESC,item_id LIMIT 100)
         UNION
         SELECT s.item_id FROM public_entry_state s JOIN public_entries a USING(feed_id,item_id)
         WHERE s.account_id=$1 AND s.feed_id=m.feed_id AND s.is_starred

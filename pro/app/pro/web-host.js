@@ -4,6 +4,7 @@ import { layoutPayload } from "../../../src/sidebar.js";
 import { normalizeLibrary } from "../../../src/reader-model.js";
 import { extractHtml } from "../../../src/article.js";
 import * as cache from "./article-cache.js";
+import { prepareRecovery, recover } from "./recovery.js";
 
 async function request(path, body, method = body ? "POST" : "GET") {
   const response = await fetch("/api/v1/" + path, {
@@ -15,6 +16,7 @@ async function request(path, body, method = body ? "POST" : "GET") {
     }),
   });
   const data = await response.json();
+  if (data.error === "ACCOUNT_CHANGED") throw Error("Account changed. Close this dialog and reload.");
   if (response.status === 402)
     throw Error(
       "Your Pro subscription needs attention. Reload to choose a plan or open Account and billing to update payment details.",
@@ -40,7 +42,7 @@ const endpoint = (feed) => "feeds/" + feed.pro.kind + "/" + feed.pro.feedId;
 const prefKey = (feed) => "rssfitness:" + feed.pro.accountId + ":" + feed.url;
 
 export function webHost() {
-  let reload, timer, generation = 0, refreshAfter = 0;
+  let reload, timer, accountId, generation = 0, refreshAfter = 0;
   const revisions = new Map();
   const unavailable = new Map();
   function watchCollection(feeds, version) {
@@ -85,6 +87,7 @@ export function webHost() {
         request("library?cursor=" + encodeURIComponent(cursor)),
       );
       this.feedLimit = library.feedLimit ?? 100;
+      if (version === generation) accountId = library.accountId;
       watchCollection(library.feeds, version);
       const feeds = normalizeLibrary(library, library.accountId);
       for (const feed of feeds) {
@@ -199,11 +202,18 @@ export function webHost() {
       localStorage.removeItem(prefKey(feed));
     },
     importFeeds: importPublic,
+    prepareRecovery(text) { return prepareRecovery(text, accountId); },
+    async recover(review, form, progress) {
+      if (review.accountId !== accountId) throw Error("Account changed. Refresh and try again.");
+      await recover(review, form, request, progress);
+    },
     async backup() {
       const data = await readLibrary((cursor) =>
         request("library?cursor=" + encodeURIComponent(cursor)),
       );
+      if (accountId && accountId !== data.accountId) throw Error("Account changed. Reload before exporting.");
       return {
+        format: "rssfitness-pro",
         version: 1,
         exportedAt: new Date().toISOString(),
         folders: data.folders,
@@ -216,7 +226,12 @@ export function webHost() {
             f.kind === "public" && !needsPrivacy(f.source_url)
               ? f.source_url
               : undefined,
-          items: f.items,
+          // Avoid exporting private media URLs, markup, bearer credentials
+          // or private source links. Private feed text can still be sensitive.
+          items: f.items.map(({ id, title, body, read, starred, publishedAt, link }) => ({
+            id, title, body, read: !!read, starred: !!starred, publishedAt,
+            link: f.kind === "public" && !needsPrivacy(link) ? link : undefined,
+          })),
         })),
       };
     },

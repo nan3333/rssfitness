@@ -1,3 +1,4 @@
+import { lockState } from "../../../../../../lib/server/state-locks.js";
 import { HttpError, requireAccount } from "../../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../../lib/server/db.js";
 import { errorResponse, json, readJson } from "../../../../../../lib/server/http.js";
@@ -10,6 +11,7 @@ export async function DELETE(request, { params }) {
     const { id } = await params;
     if (!uuid.test(id)) return json({ error: "INVALID_FEED_ID" }, 400);
     await transaction(async (client) => {
+      await lockState(client, accountId);
       const result = await client.query(
         `UPDATE public_feed_memberships SET removed_at = now()
          WHERE account_id = $1 AND feed_id = $2 AND removed_at IS NULL RETURNING feed_id`,

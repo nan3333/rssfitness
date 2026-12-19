@@ -265,8 +265,9 @@ export const extensionUI = {
       <>
         <h3>RSS fitness Pro</h3>
         <p>
-          Connect this extension to sync selected feeds and reading state.
-          Nothing uploads until you review the selection.
+          Pro is a paid service. Connecting links this browser to your account
+          and syncs your Pro library, including read status and stars.
+          You choose which local feeds to import.
         </p>
         <div className="proActions">
           <button id="proConnect">Connect to Pro</button>

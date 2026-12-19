@@ -17,6 +17,7 @@ export async function POST() {
         `INSERT INTO public_feed_jobs (feed_id, available_at, lease_until)
          SELECT feed_id, now(), NULL FROM public_feed_memberships
          WHERE account_id=$1 AND removed_at IS NULL
+           AND feed_id IN (SELECT public.active_feed_ids($1))
          ON CONFLICT (feed_id) DO UPDATE SET available_at=LEAST(public_feed_jobs.available_at, now())
          WHERE public_feed_jobs.lease_until IS NULL OR public_feed_jobs.lease_until < now()
          RETURNING feed_id`, [accountId]);
@@ -24,6 +25,7 @@ export async function POST() {
         `INSERT INTO private_feed_jobs (account_id, feed_id, available_at, lease_until)
          SELECT account_id, id, now(), NULL FROM private_feeds
          WHERE account_id=$1 AND removed_at IS NULL AND ${privateFeedFilter()}
+           AND id IN (SELECT public.active_feed_ids($1))
          ON CONFLICT (account_id, feed_id) DO UPDATE SET available_at=LEAST(private_feed_jobs.available_at, now())
          WHERE private_feed_jobs.lease_until IS NULL OR private_feed_jobs.lease_until < now()
          RETURNING feed_id`, [accountId]);

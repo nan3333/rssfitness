@@ -1,4 +1,5 @@
 import { ordered } from "./sidebar.js";
+import { checkProConsent, requestProAccess } from "./pro-permissions.js";
 import * as db from "./store.js";
 
 const api = globalThis.browser || chrome;
@@ -44,6 +45,7 @@ async function platform() {
   return "chrome";
 }
 async function request(path, body, token) {
+  await checkProConsent();
   const response = await fetch(origin + path, {
     method: "POST",
     headers: {
@@ -69,7 +71,7 @@ async function request(path, body, token) {
 async function ensureHostPermission() {
   // Called directly from a user click so the browser can show its permission
   // prompt without losing the transient user gesture to an earlier await.
-  return api.permissions.request({ origins: [origin + "/*"] });
+  return requestProAccess(origin);
 }
 function showConnected(session) {
   connectedSession = session;
@@ -163,7 +165,7 @@ async function startConnect() {
   try {
     // The account icon is an explicit user action. The extension uses a
     // device code and PKCE; it never reads Clerk's browser cookie.
-    if (!(await ensureHostPermission())) throw Error("Site access was declined. No data was sent.");
+    if (!(await ensureHostPermission())) throw Error("Pro access was declined. No data was sent.");
     const current = await db.getProSession();
     if (current) {
       await api.tabs.create({ url: origin + "/pro" });
@@ -180,8 +182,8 @@ async function startConnect() {
     const verification = new URL(authRequest.verificationUrl);
     if (verification.origin !== origin) throw Error("Unexpected Pro sign-in address. Check the server configuration.");
     verification.hash = "rss-extension=" + authRequest.userCode;
+    connectionNotice("Compare code " + authRequest.userCode + " with the Pro tab. Approve only if it matches. Keep this reader open until it connects.");
     await api.tabs.create({ url: verification.href });
-    connectionNotice("Finish signing in to Pro in the other tab. Keep this reader open for a few seconds while it connects.");
     const expires = Date.now() + authRequest.expiresIn * 1000;
     while (Date.now() < expires) {
       await new Promise((resolve) => setTimeout(resolve, authRequest.pollInterval * 1000));
@@ -253,14 +255,18 @@ document.addEventListener("keydown", (event) => {
 });
 
 disconnect?.addEventListener("click", async () => {
-  const session = await db.getProSession();
+  const session = connectedSession;
   if (!session) return;
   if (!confirm("Sign out of the extension and the same Pro account on the web in this browser? Your free local library stays here.")) return;
   disconnect.disabled = true;
   try {
     if (!(await ensureHostPermission())) throw Error("Allow Pro site access to revoke this browser session.");
-    const deviceId = await globalThis.rssProSync.revoke();
-    await db.clearProLocal();
+    const deviceId = await globalThis.rssProSync.revoke(session, count =>
+      confirm(`Could not upload ${count} pending Pro change${count === 1 ? "" : "s"}. Discard and sign out? Cancel to stay signed in and keep your changes.`));
+    if (!deviceId) {
+      status.textContent = "Sign-out canceled. Pending changes are still on this device.";
+      return;
+    }
     connectedSession = null;
     $(".readerHeader .proSuffix").textContent = "";
     closeAccountMenu();

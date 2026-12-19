@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { brotliDecompress, gunzip, inflate } from "node:zlib";
 import ipaddr from "ipaddr.js";
 import { parse } from "../../../packages/reader-core/index.js";
+import { privateContentFilter } from "./private-content.js";
 
 const maxBytes = 5_000_000;
 const timeoutMs = 20_000;
@@ -156,6 +157,7 @@ export async function articleContent(link) {
 export async function fetchAndParseFeed(rawUrl, auth, previous = {}, { privateFeed = true } = {}) {
   let current = privateFeed ? validatePrivateFeedUrl(rawUrl) : validatePublicFeedUrl(rawUrl);
   const initialOrigin = current.origin;
+  const sources = [current.href];
   const bearer = validateFeedAuth(auth);
   const headers = bearer ? { authorization: "Bearer " + bearer.token } : {};
   if (previous.etag) headers["if-none-match"] = previous.etag;
@@ -171,6 +173,7 @@ export async function fetchAndParseFeed(rawUrl, auth, previous = {}, { privateFe
         ? validatePrivateFeedUrl(new URL(location, current))
         : validatePublicFeedUrl(new URL(location, current));
       if (privateFeed && next.origin !== initialOrigin) throw new Error("CROSS_ORIGIN_FEED_REDIRECT");
+      sources.push(next.href);
       current = next;
       continue;
     }
@@ -178,10 +181,15 @@ export async function fetchAndParseFeed(rawUrl, auth, previous = {}, { privateFe
     let parsed;
     try { parsed = await parse(response.body, current.href); }
     catch { throw new Error("FEED_PARSE_FAILED"); }
+    const filter = privateFeed ? privateContentFilter(sources, bearer) : null;
+    if (filter) {
+      parsed.title = filter.clean(parsed.title) || current.hostname;
+      parsed.items = parsed.items.map(filter.item);
+    }
     return {
       ...parsed,
-      etag: response.headers.etag || null,
-      lastModified: response.headers["last-modified"] || null,
+      etag: (filter ? filter.clean(response.headers.etag) : response.headers.etag) || null,
+      lastModified: (filter ? filter.clean(response.headers["last-modified"]) : response.headers["last-modified"]) || null,
     };
   }
   throw new Error("FEED_REDIRECT_LIMIT");

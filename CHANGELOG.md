@@ -1,5 +1,18 @@
 # RSS fitness changelog
 
+## 0.5.1 · Staging candidate
+
+- Check the matching browser code before approving a connection. Keep unconfirmed edits queued and review conflicts before signing out.
+- Search retained articles, revisit read items and star articles in the extension to keep their text offline.
+- Recover subscriptions and reading state from a Pro export. Re-enter private feed credentials. Choose 100 active feeds after a downgrade without losing saved articles.
+
+## 0.5.0 · Release candidate
+
+- Keep a free local inbox or connect to a paid Pro or Pro Plus account. Review which local subscriptions and reading state to import.
+- Sync folders, ordering, read status and stars. Keep private feed connections separate from shared public sources.
+- Play supported audio and video enclosures, and keep older starred articles in sync.
+- Ask for optional Firefox data permissions when connecting Pro and pause Pro requests when consent is withdrawn.
+
 ## 0.1.2 · Release candidate
 
 - Use RSS fitness across the reader, website and store artwork. The domain remains rss.fitness.

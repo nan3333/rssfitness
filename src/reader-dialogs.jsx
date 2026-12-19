@@ -444,6 +444,56 @@ function Organize({ feeds, organize }) {
   );
 }
 
+function ArchiveReader({ entries }) {
+  const [show, setShow] = useState(false);
+  const [index, setIndex] = useState(0);
+  if (!entries.length) return null;
+  return <details onToggle={event => setShow(event.currentTarget.open)}>
+    <summary>Read exported text on this device</summary>
+    {show && <>
+      <label>Article
+        <select value={index} onChange={event => setIndex(Number(event.target.value))}>
+          {entries.map(({ title }, i) =>
+            <option key={i} value={i}>{i + 1}. {title || "Untitled"}</option>)}
+        </select>
+      </label>
+      <p>{entries[index].body || "No feed text in this export."}</p>
+    </>}
+  </details>;
+}
+
+function RecoveryReview({ review, submit, busy }) {
+  return <form className="recoveryReview" autoComplete="off" onSubmit={e => {
+    e.preventDefault();
+    submit(new FormData(e.currentTarget));
+  }}>
+    <p>Choose subscriptions to merge into this account. Public addresses enter the shared catalog.
+      Existing read status and stars take priority. Check every address before restoring.
+      For private feeds, enter your publisher link again
+      and a bearer token only if needed. They will be stored encrypted.</p>
+    <fieldset disabled={busy}>
+      <legend>Subscriptions to restore</legend>
+      {review.feeds.map((feed, index) => <div key={index}>
+        <label>
+          <input type="checkbox" name={"include-" + index} />
+          {feed.folder && feed.folder + " / "}{feed.title || (feed.url ? "Public feed" : "Private feed")}
+          {" · "}{feed.states.length} entries
+        </label>
+        {feed.url ? <p>{feed.url}</p> : <>
+          <label>Private HTTPS address
+            <input name={"url-" + index} type="password" maxLength={4096} autoComplete="off" />
+          </label>
+          <label>Bearer token (optional)
+            <input name={"token-" + index} type="password" maxLength={4096} autoComplete="off" />
+          </label>
+        </>}
+        <ArchiveReader entries={feed.archive} />
+      </div>)}
+    </fieldset>
+    <button className="primary" disabled={busy}>Restore selected feeds</button>
+  </form>;
+}
+
 export function Settings({
   host,
   feeds,
@@ -456,9 +506,12 @@ export function Settings({
   const storage = feeds.find(feed => feed.pro?.storage)?.pro.storage;
   const [review, setReview] = useState(null);
   const [message, setMessage] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const previewId = useRef(0);
   const file = useRef(null);
   const backup = useRef(false);
   function pick(replace) {
+    previewId.current++;
     setReview(null);
     setMessage("");
     backup.current = replace;
@@ -469,11 +522,30 @@ export function Settings({
   async function preview(e) {
     const selected = e.target.files[0];
     if (!selected) return;
+    const requestId = ++previewId.current;
+    setReview(null);
     try {
-      if (host.cloud && selected.size > 1000000)
+      if (host.cloud && !backup.current && selected.size > 1000000)
         throw Error("Import an OPML file under 1 MB.");
       const text = await selected.text();
-      const data = backup.current ? restore(text) : outlines(text, { fallbackName: !host.cloud });
+      if (requestId !== previewId.current) return;
+      if (backup.current && host.cloud) {
+        const recovery = host.prepareRecovery(text);
+        setReview(recovery);
+        setMessage("Review your Pro export before restoring.");
+        requestAnimationFrame(() => file.current?.closest("dialog").querySelector("#review input")?.focus());
+        return;
+      }
+      let data;
+      if (backup.current) {
+        try { data = restore(text); }
+        catch (error) {
+          const parsed = JSON.parse(text);
+          if (parsed?.format === "rssfitness-pro" || parsed?.feeds?.some?.(f => f?.feedId && f.kind))
+            throw Error("Restore Pro exports on the Pro website. Your local library hasn’t changed.");
+          throw error;
+        }
+      } else data = outlines(text, { fallbackName: !host.cloud });
       if (host.cloud && data.length > host.feedLimit)
         throw Error(`Import up to ${host.feedLimit} feeds at a time.`);
       setReview(data);
@@ -487,23 +559,30 @@ export function Settings({
             : " subscriptions?" + host.importHint(data)),
       );
     } catch (e) {
-      setMessage(e.message);
+      if (requestId === previewId.current) setMessage(e.message);
     }
   }
-  async function approve() {
+  async function approve(form) {
+    if (restoring) return;
+    setRestoring(true);
     try {
-      await host.importFeeds(review, backup.current);
+      if (review.feeds) await host.recover(review, form, setMessage);
+      else await host.importFeeds(review, backup.current);
       file.current.closest("dialog").close();
       imported();
     } catch (e) {
-      setMessage(e.message);
+      setMessage(e.message + (review.feeds ? " Feeds already restored are kept. Check the library before retrying." : ""));
+    } finally {
+      setRestoring(false);
     }
   }
   return (
     <dialog
       id="options"
       aria-labelledby="settingsTitle"
+      onCancel={event => { if (restoring) event.preventDefault(); }}
       onClose={() => {
+        previewId.current++;
         setReview(null);
         setMessage("");
       }}
@@ -539,7 +618,7 @@ export function Settings({
         OPML transfers subscriptions and folders. Private and detected personal
         addresses are excluded.
       </p>
-      <button id="import" onClick={() => pick(false)}>
+      <button id="import" disabled={restoring} onClick={() => pick(false)}>
         Import OPML
       </button>{" "}
       <button
@@ -551,14 +630,15 @@ export function Settings({
       <input type="file" hidden id="file" ref={file} onChange={preview} />
       <div id="review" hidden={!message}>
         <p role="status">{message}</p>
-        <button id="approve" hidden={!review} onClick={approve}>
+        {review?.feeds && <RecoveryReview review={review} submit={approve} busy={restoring} />}
+        <button id="approve" disabled={restoring} hidden={!review || !!review.feeds} onClick={approve}>
           Continue
         </button>
       </div>
-      <h3>{host.cloud ? "Pro library backup" : "Local backup"}</h3>
+      <h3>{host.cloud ? "Pro export and recovery" : "Local backup"}</h3>
       <p>
         {host.cloud
-          ? "Save a copy of your synced entries without private feed addresses or credentials."
+          ? "Export synced text, subscriptions, folders, read status and stars. Keep this file private. Restore here to collect feeds again and match saved states by article ID. Private links must be re-entered. Items no longer published or retained may be available only as text in the file."
           : "Save local articles and subscriptions before uninstalling. Restore replaces the local library. Keep backups private."}
       </p>
       <button
@@ -574,13 +654,11 @@ export function Settings({
           }
         }}
       >
-        Save backup
+        {host.cloud ? "Export Pro library" : "Save backup"}
       </button>{" "}
-      {!host.cloud && (
-        <button id="restore" onClick={() => pick(true)}>
-          Restore backup
-        </button>
-      )}
+      <button id="restore" disabled={restoring} onClick={() => pick(true)}>
+        {host.cloud ? "Restore Pro export" : "Restore backup"}
+      </button>
       <h3>Keyboard shortcuts</h3>
       <button
         id="shortcuts"
@@ -599,6 +677,7 @@ export function Settings({
       <footer>
         <button
           className="close"
+          disabled={restoring}
           onClick={(e) => e.target.closest("dialog").close()}
         >
           Done

@@ -29,15 +29,22 @@ for (const target of ["chrome", "firefox", "edge", "safari", "source"]) {
     continue;
   }
   const manifest = JSON.parse(Buffer.from(archive["manifest.json"]));
+  assert.match(Buffer.from(archive["reader.js"]).toString(), /Raw HTML disabled in RSS fitness/);
+  for (const script of ["pro.js", "pro-sync.js", "background.js"]) {
+    const code = Buffer.from(archive[script]).toString();
+    assert(code.includes('"https://rss.fitness"'), script + " must target production");
+  }
   assert.match(
     Buffer.from(archive["NOTICE.txt"]).toString(),
     /END OF TERMS AND CONDITIONS/,
   );
   if (target === "firefox")
     assert.deepEqual(
-      manifest.browser_specific_settings.gecko.data_collection_permissions
-        .required,
-      ["browsingActivity"],
+      manifest.browser_specific_settings.gecko.data_collection_permissions,
+      {
+        required: ["browsingActivity"],
+        optional: ["authenticationInfo", "personallyIdentifyingInfo", "websiteActivity", "websiteContent"],
+      },
     );
   assert.equal(manifest.version, version);
   assert.equal(manifest.manifest_version, 3);

@@ -96,7 +96,7 @@ try {
         return [201, body.feeds ? { feeds } : { id: feeds[0].feedId }];
       }
       case "devices/revoke":
-        return [200, {}];
+        return [200, { revoked: true }];
       default:
         throw Error("Unexpected request " + endpoint);
     }

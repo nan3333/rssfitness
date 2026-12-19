@@ -1,4 +1,5 @@
 import { storePrivateBatch } from "./private-storage.js";
+import { enrollmentKeys } from "../lib/server/private-content.js";
 import { workerTransaction } from "../lib/server/db.js";
 import { decryptPrivateValues, privateFeedFilter, feedScope } from "../lib/server/private-secrets.js";
 import { fetchAndParseFeed } from "../lib/server/safe-feed-fetch.js";
@@ -45,7 +46,7 @@ export async function claimPrivateJobs(client, target) {
   const candidates = await client.query(
     `SELECT account_id, feed_id FROM private_feed_jobs
      WHERE available_at <= now() AND (lease_until IS NULL OR lease_until < now())
-       AND public.can_collect_account(account_id)
+       AND public.can_collect_private(account_id,feed_id)
        ${target ? "AND account_id=$2 AND feed_id=ANY($3::uuid[])" : ""}
      ORDER BY available_at LIMIT $1 FOR UPDATE SKIP LOCKED`,
     target ? [4, target.accountId, target.ids] : [shared ? 128 : 4],
@@ -94,22 +95,22 @@ async function collectPrivate(job) {
       `SELECT encrypted_url, encrypted_auth, wrapped_data_key, kms_key_id,
               etag, last_modified, source_title, next_check_at > now() AS early_refresh
        FROM private_feeds WHERE account_id = $1 AND id = $2 AND removed_at IS NULL
-         AND public.can_collect_account(account_id)`,
+         AND public.can_collect_private(account_id,id)`,
       [job.account_id, job.feed_id],
     );
     return result.rows[0] || null;
   }, { accountId: job.account_id });
-  if (!feed) return;
+  if (!feed) return "skipped";
 
   let stage = "decrypt";
   try {
     const values = await decryptPrivateValues(job.account_id, job.feed_id, feed);
     if (values.rotation) {
       await workerTransaction(client => client.query(
-        `UPDATE private_feeds SET kms_key_id=$3, wrapped_data_key=$4
+        `UPDATE private_feeds SET kms_key_id=$3, wrapped_data_key=$4, enrollment_key=$7
          WHERE account_id=$1 AND id=$2 AND kms_key_id=$5 AND wrapped_data_key=$6`,
         [job.account_id, job.feed_id, values.rotation.keyId, values.rotation.wrappedKey,
-          feed.kms_key_id, feed.wrapped_data_key],
+          feed.kms_key_id, feed.wrapped_data_key, enrollmentKeys(job.account_id, values.url, values.auth)[0]],
       ), { accountId: job.account_id });
     }
     stage = "fetch";
@@ -119,12 +120,13 @@ async function collectPrivate(job) {
       etag: feed.etag, lastModified: feed.last_modified,
     });
     stage = "store";
-    await workerTransaction(async (client) => {
+    return await workerTransaction(async (client) => {
       const stored = await storePrivateBatch(client, job.account_id, job.feed_id,
         data.notModified ? [] : data.items || []);
-      await client.query(
+      const updated = await client.query(
         `UPDATE private_feeds SET etag = CASE WHEN $6 THEN COALESCE($3, etag) END,
-          last_modified = CASE WHEN $6 THEN COALESCE($4, last_modified) END, checked_at = now(),
+          last_modified = CASE WHEN $6 THEN COALESCE($4, last_modified) END,
+          checked_at = CASE WHEN $6 THEN now() ELSE checked_at END,
           next_check_at = now() + make_interval(mins => $5), failures = 0,
           source_title = COALESCE($7, source_title),
           last_error_code = CASE WHEN NOT $6 THEN 'STORAGE_LIMIT' END
@@ -132,28 +134,30 @@ async function collectPrivate(job) {
         [job.account_id, job.feed_id, data.etag || null, data.lastModified || null,refreshMinutes(),stored,
           data.title?.trim().slice(0, 200) || null],
       );
-      await client.query(
+      const released = await client.query(
         `UPDATE private_feed_jobs SET available_at = now() + make_interval(mins => $3), attempts = 0,
           lease_until = NULL WHERE account_id = $1 AND feed_id = $2`,
         [job.account_id, job.feed_id,refreshMinutes()],
       );
+      if (!updated.rowCount || !released.rowCount) throw Error("FEED_STORAGE_FAILED");
+      return stored ? "succeeded" : "failed";
     }, { accountId: job.account_id });
   } catch (error) {
     const code = stage === "store" ? "FEED_STORAGE_FAILED" : stage === "decrypt" ? "FEED_DECRYPT_FAILED" : safeError(error);
     await workerTransaction(async (client) => {
       await client.query(
-        `UPDATE private_feeds SET failures = failures + 1, last_error_code = $3,
-          next_check_at = now() + make_interval(hours => LEAST(24, power(2, LEAST(failures, 4))::integer))
-         WHERE account_id = $1 AND id = $2`,
+        `WITH retry AS (
+          UPDATE private_feeds SET failures = failures + 1, last_error_code = $3,
+            next_check_at = now() + make_interval(hours => power(2, LEAST(failures, 4))::integer)
+          WHERE account_id = $1 AND id = $2 RETURNING next_check_at
+        )
+        UPDATE private_feed_jobs SET available_at = retry.next_check_at, lease_until = NULL
+        FROM retry WHERE account_id = $1 AND feed_id = $2`,
         [job.account_id, job.feed_id, code],
       );
-      await client.query(
-        `UPDATE private_feed_jobs SET available_at = now() + make_interval(hours => LEAST(24, power(2, LEAST(attempts, 4))::integer)),
-          lease_until = NULL WHERE account_id = $1 AND feed_id = $2`,
-        [job.account_id, job.feed_id],
-      );
     }, { accountId: job.account_id });
-    console.warn("Private feed collection failed", { accountId: job.account_id, feedId: job.feed_id, stage, code, diagnostic: safeDiagnostic(error) });
+    console.warn("Private feed collection failed", { stage, code, diagnostic: safeDiagnostic(error) });
+    return "failed";
   }
 }
 
@@ -166,7 +170,7 @@ async function collectPublic(feedId) {
     );
     return result.rows[0] || null;
   });
-  if (!feed) return;
+  if (!feed) return "skipped";
   let stage = "fetch";
   try {
     const data = await fetchAndParseFeed(feed.normalized_url, null, feed.early_refresh || !feed.title ? {} : {
@@ -176,7 +180,7 @@ async function collectPublic(feedId) {
     await workerTransaction(async (client) => {
       if (!data.notModified)
         await saveEntries(client, null, feedId, data.items || [], false);
-      await client.query(
+      const updated = await client.query(
         `UPDATE public_feeds SET title = COALESCE($5, title), etag = COALESCE($2, etag),
           last_modified = COALESCE($3, last_modified), checked_at = now(),
           next_check_at = now() + make_interval(mins => $4), failures = 0, last_error_code = NULL
@@ -184,50 +188,63 @@ async function collectPublic(feedId) {
         [feedId, data.etag || null, data.lastModified || null,refreshMinutes(),
           data.title?.trim().slice(0, 200) || null],
       );
-      await client.query(
+      const released = await client.query(
         "UPDATE public_feed_jobs SET available_at = now() + make_interval(mins => $2), attempts = 0, lease_until = NULL WHERE feed_id = $1",
         [feedId,refreshMinutes()],
       );
+      if (!updated.rowCount || !released.rowCount) throw Error("FEED_STORAGE_FAILED");
       // Older test databases may not have the policy that protects starred articles.
       await client.query(`SELECT prune_public_feed_entries($1)
         WHERE EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public'
           AND tablename='public_entry_state' AND policyname='retention_stars')`, [feedId]);
     });
+    return "succeeded";
   } catch (error) {
     const code = stage === "store" ? "FEED_STORAGE_FAILED" : safeError(error);
     await workerTransaction(async (client) => {
       await client.query(
-        `UPDATE public_feeds SET failures = failures + 1, last_error_code = $2,
-          next_check_at = now() + make_interval(hours => LEAST(24, power(2, LEAST(failures, 4))::integer)) WHERE id = $1`,
+        `WITH retry AS (
+          UPDATE public_feeds SET failures = failures + 1, last_error_code = $2,
+            next_check_at = now() + make_interval(hours => power(2, LEAST(failures, 4))::integer)
+          WHERE id = $1 RETURNING next_check_at
+        )
+        UPDATE public_feed_jobs SET available_at = retry.next_check_at, lease_until = NULL
+        FROM retry WHERE feed_id = $1`,
         [feedId, code],
       );
-      await client.query(
-        `UPDATE public_feed_jobs SET available_at = now() + make_interval(hours => LEAST(24, power(2, LEAST(attempts, 4))::integer)),
-          lease_until = NULL WHERE feed_id = $1`,
-        [feedId],
-      );
     });
-    console.warn("Public feed collection failed", { feedId, stage, code, diagnostic: safeDiagnostic(error) });
+    console.warn("Public feed collection failed", { stage, code, diagnostic: safeDiagnostic(error) });
+    return "failed";
   }
+}
+
+function counters() {
+  // Preserve count as the number claimed by older cron consumers.
+  return { count: 0, succeeded: 0, failed: 0, skipped: 0 };
 }
 
 export async function collectBatch(target) {
   const jobs = await workerTransaction(client => claimJobs(client, target));
-  await Promise.all([
+  const outcomes = await Promise.all([
     ...jobs.public.map((id) => collectPublic(id)),
     ...jobs.private.map((job) => collectPrivate(job)),
   ]);
-  return jobs.public.length + jobs.private.length;
+  const totals = counters();
+  totals.count = outcomes.length;
+  for (const outcome of outcomes) totals[outcome]++;
+  return totals;
 }
 
 // Only claim due jobs. Cron and post-response collection share the same leases.
 export async function collectDue(target) {
-  let count = 0;
+  const totals = counters();
   const deadline = Date.now() + 45000;
   for (let batch = 0; batch < 10 && Date.now() < deadline; batch++) {
-    const claimed = await collectBatch(target);
-    count += claimed;
-    if (!claimed || (target && count >= target.ids.length)) break;
+    const result = await collectBatch(target);
+    for (const key of Object.keys(totals)) totals[key] += result[key];
+    if (!result.count || (target && totals.count >= target.ids.length)) break;
   }
-  return count;
+  if (totals.failed) console.warn("Collection incomplete", totals);
+  else if (totals.count) console.info("Collection completed", totals);
+  return totals;
 }

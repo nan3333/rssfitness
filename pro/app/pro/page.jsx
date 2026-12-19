@@ -1,5 +1,6 @@
 import Script from "next/script";
 import { plans as billingPlans, tiers } from "../../lib/plans.js";
+import { checkoutEnabled } from "../../lib/server/sales.js";
 import { refreshMinutes } from "../../worker/schedule.js";
 import "../../../site/style.css";
 import "./landing.css";
@@ -66,6 +67,8 @@ export default async function ProPage() {
       <section id="pricing">
         <h2>Compare free and Pro plans</h2>
         <p>Prices are in US dollars. Choose monthly or yearly billing for either paid plan.</p>
+        <p>Subscriptions renew automatically until canceled. Review
+          {" "}<a href="/support">terms, refunds and private support</a> before subscribing.</p>
         <div className="stores plans">
           <div className="store">
             <h3>Free extension</h3>
@@ -89,9 +92,9 @@ export default async function ProPage() {
                 <li><strong>{plan.feedLimit} active feeds</strong>{tier === "plus" && " for personal use"}, including up to 25 private feeds</li>
                 <li>250 MB for private feed articles, including stars</li>
               </ul>
-              {configured
+              {configured && checkoutEnabled()
                 ? <PlanChoices tier={tier} signedIn={signedIn} />
-                : <small>Sign-in is currently unavailable</small>}
+                : <small>{configured ? "New subscriptions are paused" : "Sign-in is currently unavailable"}</small>}
             </div>
           ))}
         </div>

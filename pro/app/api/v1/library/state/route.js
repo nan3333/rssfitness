@@ -1,4 +1,4 @@
-import { lockStorage } from "../../../../../lib/server/storage.js";
+import { lockState } from "../../../../../lib/server/state-locks.js";
 import { privateFeedFilter } from "../../../../../lib/server/private-secrets.js";
 import {
   HttpError,
@@ -39,10 +39,10 @@ export async function POST(request) {
 
     const result = await transaction(
       async (client) => {
-        await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [
-          accountId,
-        ]);
-        if (feedKind === "private") await lockStorage(client, accountId);
+        await lockState(client, accountId, {
+          privateFeed: feedKind === "private",
+          publicIds: feedKind === "public" ? entries.map(e => e.feedId) : [],
+        });
         const deviceResult = await client.query(
           `SELECT id, last_device_sequence FROM devices
          WHERE account_id = $1 AND platform = 'web-reader' AND revoked_at IS NULL

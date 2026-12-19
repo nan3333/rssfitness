@@ -27,6 +27,7 @@ export function normalizeLibrary(library, accountId) {
       displayTitle: source.display_title || "",
       sourceTitle: source.source_title || "",
       syncing: !!source.pending && !!source.initial,
+      paused: !!source.paused,
       failed: !!source.failed && !source.pending && !source.storage_blocked,
       storage: source.kind === "private" ? library.storage : undefined,
       storageBlocked: !!source.storage_blocked,

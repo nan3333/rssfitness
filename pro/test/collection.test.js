@@ -15,6 +15,10 @@ import { libraryFeeds } from "../lib/server/library.js";
 import { encryptPrivateValues } from "../lib/server/private-secrets.js";
 import { articleContent } from "../lib/server/safe-feed-fetch.js";
 import { normalizeLibrary } from "../../src/reader-model.js";
+import { collectionHealth, needsAttention } from "../scripts/collection-health.js";
+import { workerTransaction } from "../lib/server/db.js";
+
+const completed = count => ({ count, succeeded: count, failed: 0, skipped: 0 });
 
 function publisher(t, respond) {
   t.mock.method(dns, "lookup", async () => [{ address: "1.1.1.1", family: 4 }]);
@@ -58,7 +62,10 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
   t.mock.method(pg.Pool.prototype, "connect", async () => ({
     query: (sql, args) => db.query(sql, args), release() {},
   }));
+  let failure = false, recovered = false;
   const upstream = publisher(t, (url, options) => {
+    if (failure) return { status: 503 };
+    if (recovered) return { body: "<rss><channel><title>OK</title><item><title>Recovered</title></item></channel></rss>" };
     assert.equal(options.headers["if-none-match"], undefined);
     return { body: url.pathname === "/rss"
       ? "<rss><channel><title>A &amp; B</title><item><title>Story</title></item></channel></rss>"
@@ -72,8 +79,8 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
   assert.equal((await dispatch([pub], "bad")).status, 401);
   assert.equal((await dispatch([])).status, 400);
   for (const id of [pub, priv]) {
-    assert.deepEqual(await (await dispatch([id])).json(), { count: 1 });
-    assert.deepEqual(await (await dispatch([id])).json(), { count: 0 });
+    assert.deepEqual(await (await dispatch([id])).json(), completed(1));
+    assert.deepEqual(await (await dispatch([id])).json(), completed(0));
   }
   assert.equal(upstream.mock.callCount(), 2);
   await db.exec("RESET ROLE; SET ROLE pro_app");
@@ -99,8 +106,8 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
   const cron = async () => (await GET(new Request("https://jobs.test/api/cron/collect", {
     headers: { authorization: "Bearer " + process.env.CRON_SECRET },
   }))).json();
-  assert.deepEqual(await (await dispatch([pub, priv])).json(), { count: 0 });
-  assert.deepEqual(await cron(), { count: 0 });
+  assert.deepEqual(await (await dispatch([pub, priv])).json(), completed(0));
+  assert.deepEqual(await cron(), completed(0));
   assert.equal(upstream.mock.callCount(), 2);
 
   // Only the shared source remains eligible through another user's grace.
@@ -109,20 +116,67 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
     INSERT INTO entitlements(account_id,status,current_period_end) VALUES ('${second}','grace',now()+interval '1 hour');
     INSERT INTO public_feed_memberships(account_id,feed_id) VALUES ('${second}','${pub}');
     RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
-  assert.deepEqual(await cron(), { count: 1 });
+  assert.deepEqual(await cron(), completed(1));
   assert.equal(upstream.mock.calls.at(-1).arguments[0].pathname, "/rss");
   await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${second}';
     UPDATE entitlements SET current_period_end=now();
     UPDATE public_feed_jobs SET available_at=now();
     RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
-  assert.deepEqual(await cron(), { count: 0 });
+  assert.deepEqual(await cron(), completed(0));
   assert.equal(upstream.mock.callCount(), 3);
   // Renewing resumes the existing jobs and retains the original private feed.
   await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${account}';
     UPDATE entitlements SET status='active',current_period_end=now()+interval '1 month';
     RESET ROLE; SET ROLE pro_worker; RESET app.account_id`);
-  assert.deepEqual(await (await dispatch([priv])).json(), { count: 1 });
+  assert.deepEqual(await (await dispatch([priv])).json(), completed(1));
   assert.equal(upstream.mock.calls.at(-1).arguments[0].pathname, "/private");
+
+  // A successful cron transaction may contain zero successful fetches.
+  // Check each queue independently because PGlite shares one SQL connection.
+  const warnings = t.mock.method(console, "warn", () => {});
+  for (const [kind, id] of [["public", pub], ["private", priv]]) {
+    const due = () => db.query(`UPDATE ${kind}_feed_jobs SET available_at=now()-interval '2 hours' WHERE feed_id=$1`, [id]);
+    const state = async () => (await db.query(`SELECT j.lease_until, j.attempts, f.checked_at,
+      f.last_error_code, f.next_check_at = j.available_at AS matching,
+      j.available_at > now()+interval '59 minutes' AND j.available_at <= now()+interval '1 hour' AS scheduled
+      FROM ${kind}_feed_jobs j JOIN ${kind}_feeds f ON f.id=j.feed_id WHERE f.id=$1`, [id])).rows[0];
+    await db.exec(`SET app.account_id='${account}'`);
+    await due();
+    const before = await state();
+    const queue = await workerTransaction(collectionHealth);
+    assert.equal(needsAttention(queue, 60), true);
+    assert.ok(queue[kind].due >= 1);
+    assert.ok(queue[kind].oldestDueSeconds >= 7200);
+    failure = true;
+    const result = await dispatch([id]);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { count: 1, succeeded: 0, failed: 1, skipped: 0 });
+    const failed = await state();
+    assert.equal(failed.last_error_code, "FEED_HTTP_ERROR");
+    assert.deepEqual(failed.checked_at, before.checked_at);
+    assert.equal(failed.lease_until, null);
+    assert.ok(failed.matching && failed.scheduled);
+    const delayed = await workerTransaction(collectionHealth);
+    assert.equal(delayed[kind].failed, 1);
+    assert.equal(needsAttention(delayed, 60), true);
+    assert.deepEqual(await (await dispatch([id])).json(), completed(0));
+    assert.ok(warnings.mock.calls.some(call => call.arguments[0] === "Collection incomplete" && call.arguments[1].failed === 1));
+    assert.doesNotMatch(JSON.stringify(warnings.mock.calls.map(c => c.arguments)), /news\.test/);
+    await due();
+    failure = false;
+    recovered = true;
+    assert.deepEqual(await (await dispatch([id])).json(), completed(1));
+    const success = await state();
+    assert.equal(success.last_error_code, null);
+    assert.equal(success.attempts, 0);
+    assert.equal(success.lease_until, null);
+    assert.ok(success.matching && success.checked_at > before.checked_at);
+    const healthy = await workerTransaction(collectionHealth);
+    assert.equal(healthy[kind].failed, 0);
+    assert.equal(needsAttention(healthy, 60), false);
+    assert.equal((await db.query(`SELECT count(*)::int AS n FROM ${kind}_entries
+       WHERE feed_id=$1 AND title='Recovered'`, [id])).rows[0].n, 1);
+  }
 });
 
 test("publisher responses are decoded within limits and unavailable articles fall back safely", async t => {

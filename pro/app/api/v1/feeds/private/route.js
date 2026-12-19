@@ -9,18 +9,25 @@ import { assertPublicFeedDestination, validatePrivateFeedUrl } from "../../../..
 import { errorResponse, json, readJson } from "../../../../../lib/server/http.js";
 
 import { validateFeedAuth } from "../../../../../lib/server/feed-auth.js";
+import { cleanPrivateArchive, enrollmentKeys, privateContentFilter } from "../../../../../lib/server/private-content.js";
+import { privateFeedFilter } from "../../../../../lib/server/private-secrets.js";
 
 export async function POST(request) {
   try {
     const { accountId } = await requireAccount(request, { entitlement: true });
     const body = await readJson(request, 80_000);
+    if (body?.expectedAccountId !== undefined && body.expectedAccountId !== accountId)
+      return json({ error: "ACCOUNT_CHANGED" }, 409);
     if (typeof body?.url !== "string" || body.url.length > 4096)
       return json({ error: "INVALID_FEED_URL" }, 400);
     const url = validatePrivateFeedUrl(body.url);
     if ("username" in body || "password" in body) throw Error("INVALID_FEED_AUTH");
     const auth = validateFeedAuth(body.auth);
     await assertPublicFeedDestination(url);
-    const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+    const filter = privateContentFilter([url.href], auth);
+    const title = typeof body.title === "string" ? filter.clean(body.title.trim()).slice(0, 200) : "";
+    const folderName = typeof body.folder === "string" ? filter.clean(body.folder.trim()).slice(0, 100) : "";
+    const keys = enrollmentKeys(accountId, url.href, auth);
     if (body.states !== undefined && (!Array.isArray(body.states) || body.states.length > 500 ||
         !body.states.every((state) => state && /^[a-f0-9]{64}$/i.test(state.itemId) &&
           typeof state.read === "boolean" && typeof state.starred === "boolean")))
@@ -33,6 +40,31 @@ export async function POST(request) {
     const encrypted = await encryptPrivateValues(accountId, feedId, url.href, auth);
     const result = await transaction(async (client) => {
       await client.query("SELECT id FROM accounts WHERE id = $1 FOR UPDATE", [accountId]);
+      // Check before counting quota or migrating. A lost response must not
+      // consume another slot, resurrect an old membership or repeat dispatch.
+      const prior = await client.query(
+        `SELECT id,display_title FROM private_feeds WHERE account_id=$1 AND removed_at IS NULL
+         AND ${privateFeedFilter()} AND enrollment_key=ANY($2::bytea[]) ORDER BY created_at,id LIMIT 1`,
+        [accountId, keys]);
+      if (prior.rows.length) {
+        if (migrate) {
+          const active = await client.query(
+            "SELECT 1 FROM public_feed_memberships WHERE account_id=$1 AND feed_id=$2 AND removed_at IS NULL",
+            [accountId, migrate]);
+          if (active.rowCount) throw Error("SUBSCRIPTION_CHANGED");
+        }
+        // A recovery file can contain more than one batch of old stars.
+        // Retrying a batch must never reverse later edits on this device.
+        if (body.expectedAccountId && body.states?.length)
+          await client.query(
+            `INSERT INTO private_entry_state (account_id,feed_id,item_id,is_read,is_starred)
+             SELECT $1,$2,x."itemId",x.read,x.starred
+             FROM jsonb_to_recordset($3::jsonb) AS x("itemId" text, read boolean, starred boolean)
+             ON CONFLICT (account_id,feed_id,item_id) DO NOTHING`,
+            [accountId, prior.rows[0].id, JSON.stringify(body.states)]);
+        return { id: prior.rows[0].id, title: prior.rows[0].display_title || url.hostname,
+          host: url.hostname, duplicate: true };
+      }
       if (migrate) {
         await lockStorage(client, accountId);
         // Remove only this membership. Roll back if any private write fails.
@@ -45,22 +77,22 @@ export async function POST(request) {
       if (!remaining) throw new Error("FEED_LIMIT_REACHED");
       if (privateCount >= 25) throw new Error("PRIVATE_FEED_LIMIT_REACHED");
       let folderId = null;
-      if (typeof body.folder === "string" && body.folder.trim()) {
+      if (folderName) {
         const folder = await client.query(
           `INSERT INTO folders (account_id, name) VALUES ($1, $2)
            ON CONFLICT (account_id, name) DO UPDATE SET name = EXCLUDED.name
            RETURNING id`,
-          [accountId, body.folder.trim().slice(0, 100)],
+          [accountId, folderName],
         );
         folderId = folder.rows[0].id;
       }
       await client.query(
         `INSERT INTO private_feeds
           (account_id, id, encrypted_url, encrypted_auth, wrapped_data_key,
-           kms_key_id, display_title, folder_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+           kms_key_id, display_title, folder_id, enrollment_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [accountId, feedId, encrypted.encryptedUrl, encrypted.encryptedAuth,
-          encrypted.wrappedKey, encrypted.keyId, title, folderId],
+          encrypted.wrappedKey, encrypted.keyId, title, folderId, keys[0]],
       );
       await client.query(
         `INSERT INTO private_feed_jobs (account_id, feed_id) VALUES ($1, $2)
@@ -84,6 +116,7 @@ export async function POST(request) {
           `INSERT INTO private_entries(account_id,feed_id,item_id,link,title,published_at,first_seen_at,body,markup,images)
            SELECT $1,$2,item_id,link,title,published_at,first_seen_at,body,markup,images FROM public_entries WHERE feed_id=$3`,
           [accountId,feedId,migrate]);
+        await cleanPrivateArchive(client, accountId, feedId, filter);
         if (await privateUsage(client, accountId) > privateLimit) throw Error("STORAGE_LIMIT");
         await client.query(
           `INSERT INTO private_entry_state(account_id,feed_id,item_id,is_read,is_starred)
@@ -99,8 +132,8 @@ export async function POST(request) {
       }
       return { id: feedId, title: title || url.hostname, host: url.hostname };
     }, { accountId });
-    scheduleCollection(accountId, [feedId]);
-    return json(result, 201);
+    if (!result.duplicate) scheduleCollection(accountId, [feedId]);
+    return json(result, result.duplicate ? 200 : 201);
   } catch (error) {
     if (error?.message === "STORAGE_LIMIT")
       return json({ error: "Moving this feed would exceed your 250 MB private feed limit. The original subscription is unchanged." }, 409);

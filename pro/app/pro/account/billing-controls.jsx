@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { tiers } from "../../../lib/plans.js";
+import { ActiveFeeds } from "./active-feeds.jsx";
 
 function subscribed(account) {
   return ["trialing", "active", "grace"].includes(account.status);
@@ -56,6 +57,9 @@ export default function BillingControls({ configured }) {
         Plan status: <strong>{account?.status || "Loading…"}</strong>
       </p>
       {active && <p>{plan.name} · Up to {plan.feedLimit} active feeds</p>}
+      {active && <ActiveFeeds />}
+      {active && account.tier === "plus" && <p>Switching to Pro pauses feeds above 100.
+        Your stars stay saved. You can choose the active 100 here after switching.</p>}
       {account.status === "grace" ? (
         <p role="status">
           Your renewal payment failed. Pay the outstanding invoice by{" "}

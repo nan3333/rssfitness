@@ -12,7 +12,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,26 +28,43 @@ jobs:
       - run: npm --prefix pro run vercel-build
         env:
           VERCEL: "1"
-      - run: npm --prefix pro run test:smoke
-      - run: npm run build
-      - run: node tests/packages.js
-      - run: node --test tests/core.test.js tests/sidebar.test.js
-      - run: npx --no-install playwright install --with-deps chromium
-      - run: node tests/pro-checkout.js
-      - run: node tests/pro-reader.js
-      - run: node tests/pro-import.js
+      - run: npx --no-install playwright install --with-deps chromium firefox
+      - run: npm --prefix pro run test:smoke -- --demo
+      - run: npm test
+      - run: npm run test:web
+      - run: npm run test:upgrade
+      - run: npm run lint:firefox
       - run: node store/prepare.js
+      - run: node tests/release.js --clean
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rssfitness-packages
-          path: release/v*/
+          path: |
+            release/v*/
+            release/rssfitness-*-review-kit.zip
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
 
+  edge:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:edge
+      - run: npm run test:upgrade -- --edge
+
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
-    needs: test
+    needs: [test, edge]
     environment: pro-staging
     concurrency: pro-staging
     runs-on: ubuntu-24.04
@@ -71,7 +88,7 @@ jobs:
 
   draft:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, edge]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

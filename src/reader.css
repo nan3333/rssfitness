@@ -309,7 +309,34 @@ section {
 }
 .bar {
   flex-shrink: 0;
+  min-width: 0;
 }
+.bar h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bar button { flex-shrink: 0; }
+#readerSearch input, #readerSearch select {
+  min-width: 0;
+  max-width: 100%;
+  background: light-dark(white, #29211e);
+}
+#readerSearch footer { padding: 0; margin-top: 12px; border: 0; }
+.recoveryReview fieldset {
+  border: 1px solid var(--line);
+  padding: 12px;
+  margin: 0 0 12px;
+  min-width: 0;
+  max-height: 40dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.recoveryReview input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+.recoveryReview label { margin-top: 6px; }
+.recoveryReview details { margin-block: 10px; }
+.recoveryReview summary { cursor: pointer; }
+.recoveryReview details p { white-space: pre-wrap; }
+.recoveryReview select { max-width: 100%; }
+.recoveryReview fieldset > div + div { border-top: 1px solid var(--line); padding-top: 10px; }
+#warning p, .offlineEntry { overflow-wrap: anywhere; }
+.offlineEntry { margin-block: 1em; font-size: 14px; }
 h1,
 h2 {
   font-size: 19px;

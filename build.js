@@ -115,6 +115,22 @@ await build({
   // its retry logic without parsing markup again or copying raw noscript HTML.
   plugins: [
     {
+      name: "extension-no-raw-html",
+      setup(builder) {
+        // The reader creates allowlisted nodes. Fail closed if an extension
+        // component ever tries to bypass that path via dangerouslySetInnerHTML.
+        builder.onLoad({ filter: /[\\/]react-dom-client\.production\.js$/ }, ({ path }) => {
+          const code = fs.readFileSync(path, "utf8");
+          const sink = "(domElement.innerHTML = key)";
+          assert.equal(code.split(sink).length, 3, "Review updated React DOM before packaging");
+          return {
+            contents: code.replaceAll(sink, '(() => { throw Error("Raw HTML disabled in RSS fitness") })()'),
+            loader: "js",
+          };
+        });
+      },
+    },
+    {
       name: "readability-dom-copy",
       setup(builder) {
         builder.onLoad({ filter: /[\\/]Readability\.js$/ }, ({ path }) => {
@@ -183,7 +199,7 @@ const apache = fs
 assert(apache.endsWith("END OF TERMS AND CONDITIONS"));
 fs.writeFileSync(
   chromeDir + "/NOTICE.txt",
-  "RSS fitness — All rights reserved.\nMozilla Readability modified by RSS fitness to clone DOM nodes in place of HTML assignments.\n\n" +
+  "RSS fitness — All rights reserved.\nMozilla Readability modified by RSS fitness to clone DOM nodes in place of HTML assignments.\nReact DOM modified by RSS fitness to disable dynamic raw HTML assignments.\n\n" +
     notices +
     "\n\n" +
     apache +
@@ -230,7 +246,10 @@ for (const browser of ["chrome", "firefox", "edge", "safari"]) {
       gecko: {
         id: staging ? "staging@rss.fitness" : "{181a4397-ba7a-4127-bd2b-1d6e7bfeaebc}",
         strict_min_version: "142.0",
-        data_collection_permissions: { required: ["browsingActivity"] },
+        data_collection_permissions: {
+          required: ["browsingActivity"],
+          optional: ["authenticationInfo", "personallyIdentifyingInfo", "websiteActivity", "websiteContent"],
+        },
       },
     };
   }
@@ -283,11 +302,13 @@ if (!staging) pack("source", [
   "src/theme-init.js",
   "src/reader.js",
   "src/pro.js",
+  "src/pro-permissions.js",
   "src/pro-sync.js",
   "src/retention.js",
   "src/store.js",
   "tests/browser.js",
   "tests/pro-import.js",
+  "tests/pro-sync.js",
   "tests/core.test.js",
   "tests/firefox.js",
   "tests/live-articles.js",

@@ -24,6 +24,8 @@ export async function POST(request) {
       const row = found.rows[0];
       if (!row) throw new HttpError(401, "DEVICE_SESSION_INVALID");
       await client.query("SELECT set_config('app.account_id', $1, true)", [row.account_id]);
+      const account = await client.query("SELECT 1 FROM accounts WHERE id=$1 AND deleted_at IS NULL", [row.account_id]);
+      if (!account.rows.length) throw new HttpError(401, "DEVICE_SESSION_INVALID");
       await client.query(
         `UPDATE devices SET refresh_token_hash = $3,
            refresh_expires_at = now() + interval '30 days', last_seen_at = now()

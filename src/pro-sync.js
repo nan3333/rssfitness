@@ -1,63 +1,81 @@
 import {readLibrary} from "./library.js";
+import { checkProConsent } from "./pro-permissions.js";
 import { needsPrivacy } from "../packages/reader-core/privacy.js";
 import * as db from "./store.js";
 
 const api = globalThis.browser || chrome;
 const origin = __RSS_PRO_ORIGIN__;
-let invalidatingSession = false;
+// Web Locks coordinate the extension pages and alarm worker. Never acquire
+// the sync lock from inside the rotation lock.
+const withRotation = fn => navigator.locks.request("rssfitness-rotation", fn);
+const withSync = fn => navigator.locks.request("rssfitness-sync", fn);
 
-async function clearRevokedSession() {
-  if (invalidatingSession) return;
-  invalidatingSession = true;
-  try { await db.clearProLocal(); } catch { /* The revoked token remains unusable on later retries. */ }
+async function clearRevokedSession(session) {
+  await db.clearProLocal(session);
   api.runtime.sendMessage({ action: "pro-session-invalid" }).catch(() => {});
-  invalidatingSession = false;
 }
 
-async function request(path, { method = "GET", body, token } = {}) {
+async function request(path, { method = "GET", body, session }) {
+  await checkProConsent();
+  const refreshing = path === "/api/v1/devices/refresh";
   const response = await fetch(origin + path, {
     method,
     headers: {
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(!refreshing && { Authorization: "Bearer " + session.accessToken }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     credentials: __RSS_STAGING__ ? "include" : "omit",
-    redirect: __RSS_STAGING__ ? "manual" : "follow",
+    redirect: __RSS_STAGING__ ? "manual" : "error",
     cache: "no-store",
     referrerPolicy: "no-referrer",
     signal: AbortSignal.timeout(20000),
   });
-  const result = await response.json().catch(() => ({}));
-  if (__RSS_STAGING__ && (response.type === "opaqueredirect" || (response.status === 401 && !result.error?.startsWith?.("DEVICE_")))) {
+  const result = await response.json().catch(() => null);
+  if (__RSS_STAGING__ && (response.type === "opaqueredirect" || (response.status === 401 && !result?.error?.startsWith?.("DEVICE_")))) {
     throw Error("Sign in to Vercel on the staging site in this browser, then retry the connection.");
   }
-  if (!response.ok) {
+  if (response.redirected || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") || "") ||
+      !result || typeof result !== "object" || Array.isArray(result))
+    throw Error("Unexpected response from Pro. Please retry.");
+  if (!response.ok || result.error) {
     const error = Error(result.error || "Pro request failed");
     error.code = result.error || "";
-    if (["DEVICE_SESSION_INVALID", "DEVICE_SESSION_REQUIRED"].includes(error.code))
-      await clearRevokedSession();
+    if (response.status === 401 && ["DEVICE_SESSION_INVALID", "DEVICE_SESSION_REQUIRED"].includes(error.code)) {
+      if (refreshing) await clearRevokedSession(session);
+      else await withRotation(() => clearRevokedSession(session));
+    }
     throw error;
   }
   return result;
 }
 
-async function sessionReady() {
-  let session = await db.getProSession();
+async function sessionReady(expectedAccount) {
+  const session = await db.getProSession();
   if (!session) throw Error("Connect this extension to Pro first.");
-  if (session.accessExpiresAt < Date.now() + 60_000) {
+  if (expectedAccount && expectedAccount !== session.accountId)
+    throw Error("Pro account changed. Reload and try again.");
+  if (session.accessExpiresAt >= Date.now() + 60_000) return session;
+  return withRotation(async () => {
+    const current = await db.getProSession();
+    if (current?.accountId !== session.accountId || current.deviceId !== session.deviceId)
+      throw Error("Pro session changed. Reload and try again.");
+    if (current.accessExpiresAt >= Date.now() + 60_000) return current;
     const result = await request("/api/v1/devices/refresh", {
-      method: "POST", body: { refreshToken: session.refreshToken },
+      method: "POST", session: current, body: { refreshToken: current.refreshToken },
     });
-    session = {
-      ...session,
+    if (result.accountId !== current.accountId || result.deviceId !== current.deviceId ||
+        !result.accessToken || !result.refreshToken || !(result.accessExpiresIn > 0) || !(result.refreshExpiresIn > 0))
+      throw Error("Invalid Pro session response.");
+    const updated = {
+      ...current,
       ...result,
       accessExpiresAt: Date.now() + result.accessExpiresIn * 1000,
       refreshExpiresAt: Date.now() + result.refreshExpiresIn * 1000,
     };
-    await db.saveProSession(session);
-  }
-  return session;
+    await db.saveProSession(updated, { expected: current });
+    return updated;
+  });
 }
 
 function dataUrl(blob, bytes) {
@@ -69,10 +87,11 @@ function dataUrl(blob, bytes) {
 
 export async function loadProfile() {
   const session = await sessionReady();
-  const profile = await request("/api/v1/account/profile", { token: session.accessToken });
+  const profile = await request("/api/v1/account/profile", { session });
   let avatarDataUrl = "";
   if (profile.avatarAvailable) {
     try {
+      await checkProConsent();
       const response = await fetch(origin + "/api/v1/account/avatar", {
         headers: { Authorization: "Bearer " + session.accessToken },
         credentials: __RSS_STAGING__ ? "include" : "omit",
@@ -95,7 +114,7 @@ export async function loadProfile() {
     ...session,
     profile: { displayName: profile.displayName || "Pro account", avatarDataUrl },
   };
-  await db.saveProSession(updated);
+  await db.saveProSession(updated, { expected: session });
   return updated;
 }
 
@@ -122,7 +141,8 @@ export async function syncSelected(selected, accountId, progress) {
   if (pending.some((f) => f.proReview !== "private" && (f.privateFeed || needsPrivacy(f.url))))
     throw Error("Personal feeds must be imported as private.");
   async function remember(url, feedId, kind) {
-    await db.putProSource(accountId, url, feedId, kind);
+    if (!feedId || typeof feedId !== "string") throw Error("Pro did not confirm the import.");
+    await db.putProSource(session, url, feedId, kind);
     sources.set(url, { feedId, kind });
   }
   let completed = selected.length - pending.length;
@@ -133,7 +153,7 @@ export async function syncSelected(selected, accountId, progress) {
     const privateFeeds = batch.filter((feed) => feed.proReview === "private");
     if (publicFeeds.length) {
       const result = await request("/api/v1/feeds/public/import", {
-        method: "POST", token: session.accessToken,
+        method: "POST", session,
         body: { feeds: publicFeeds.map((feed) => ({
           url: feed.url, title: feed.title, folder: feed.folder,
           publicConfirmed: true, states: states(feed),
@@ -146,7 +166,7 @@ export async function syncSelected(selected, accountId, progress) {
     }
     for (const feed of privateFeeds) {
       const result = await request("/api/v1/feeds/private", {
-        method: "POST", token: session.accessToken,
+        method: "POST", session,
         body: { url: feed.url, title: feed.title, folder: feed.folder, states: states(feed) },
       });
       await remember(feed.url, result.id, "private");
@@ -165,101 +185,110 @@ export async function syncSelected(selected, accountId, progress) {
     });
     await saveLayout(layout, session);
     library.sidebarOrder = layout.map((row) => row.id);
-    await db.replaceProLibrary(accountId, library);
+    await db.replaceProLibrary(session, library);
   }
   return library;
 }
 
 export async function updateFeed(feed) {
   if (!feed.pro) return false;
-  const session = await sessionReady();
+  const session = await sessionReady(feed.pro.accountId);
   await request(`/api/v1/feeds/${feed.pro.kind}/${feed.pro.feedId}`, {
-    method: "PATCH", token: session.accessToken,
+    method: "PATCH", session,
     body: { title: feed.title || "", folder: feed.folder || "" },
   });
   return true;
 }
 
-export async function queueChanges(changes, field, value) {
-  const updates = changes.filter(({ feed }) => feed.pro);
-  if (!updates.length) return;
-  const session = await db.getProSession();
-  if (!session) return;
-  const remoteField = field === "star" ? "star" : "read";
-  await db.enqueueProOperations(session.accountId, updates.map(({ feed, i }) => ({
-    feedKind: feed.pro.kind,
-    feedId: feed.pro.feedId,
-    itemId: i.id,
-    field: remoteField,
-    value: Boolean(value),
-  })));
-  try { await syncNow(); } catch { /* Offline changes remain in the account-scoped outbox. */ }
-}
-
-export async function syncNow() {
-  const session = await sessionReady();
+async function flush(session) {
   while (true) {
     const operations = await db.getProOperations(session.accountId, 100);
     if (!operations.length) break;
     const result = await request("/api/v1/operations", {
-      method: "POST", token: session.accessToken,
+      method: "POST", session,
       body: { operations: operations.map(({ accountId, ...operation }) => operation) },
     });
-    for (const operation of operations) await db.removeProOperation(session.accountId, operation.id);
-    const cursor = result.changes?.at(-1)?.cursor;
-    if (cursor) await db.setProCursor(session.accountId, cursor);
+    const { changes, lastDeviceSequence } = result;
+    if (!Array.isArray(changes) || changes.length !== operations.length ||
+        lastDeviceSequence !== operations.at(-1).sequence ||
+        changes.some((change, index) =>
+          change?.id !== operations[index].id || typeof change.duplicate !== "boolean" ||
+          (change.conflict !== undefined && change.conflict !== "ARTICLE_NOT_IN_LIBRARY") ||
+          typeof change.cursor !== "string" || !/^[1-9]\d{0,18}$/.test(change.cursor) ||
+          BigInt(change.cursor) > 9223372036854775807n ||
+          (index && BigInt(change.cursor) <= BigInt(changes[index - 1].cursor))))
+      throw Error("Pro did not confirm all changes. They will be retried.");
+    await db.acknowledgeProOperations(session, changes);
   }
-  const library = await readLibrary(cursor=>request("/api/v1/library?cursor="+encodeURIComponent(cursor), { token: session.accessToken }));
+}
+
+export function syncNow() {
+  return withSync(async () => {
+    const session = await sessionReady();
+    await flush(session);
+    return pull(session);
+  });
+}
+
+async function pull(session) {
+  const library = await readLibrary(cursor=>request("/api/v1/library?cursor="+encodeURIComponent(cursor), { session }));
   if(library.accountId!==session.accountId)throw Error("Account changed during sync.");
-  const activeIds = new Set((library.feeds || []).map((feed) => feed.feed_id));
-  for (const source of await db.getProSources(session.accountId))
-    if (!activeIds.has(source.feedId))
-      await db.removeProSource(session.accountId, source.sourceUrl);
-  // Public URLs are not secrets, so persist their account mapping. This also
-  // prevents a local copy of a web-added public feed from being polled twice.
-  for (const feed of library.feeds || [])
-    if (feed.kind === "public" && feed.source_url)
-      await db.putProSource(session.accountId, feed.source_url, feed.feed_id, "public");
-  await db.replaceProLibrary(session.accountId, library);
+  await db.replaceProLibrary(session, library);
+  if (globalThis.document?.querySelector("#proStatus") && await db.takeProConflict(session))
+    window.dispatchEvent(new Event("rss-pro-conflict"));
   return library;
 }
 
 export async function unsubscribe(feed) {
   if (!feed.pro) return false;
-  const session = await sessionReady();
+  const session = await sessionReady(feed.pro.accountId);
   const endpoint = feed.pro.kind === "private"
     ? `/api/v1/feeds/private/${feed.pro.feedId}`
     : `/api/v1/feeds/public/${feed.pro.feedId}`;
-  await request(endpoint, { method: "DELETE", token: session.accessToken });
+  await request(endpoint, { method: "DELETE", session });
   const mapping = await db.getProSources(session.accountId);
   const source = mapping.find((row) => row.feedId === feed.pro.feedId);
-  if (source) await db.removeProSource(session.accountId, source.sourceUrl);
+  if (source) await db.removeProSource(session, source.sourceUrl);
   await syncNow();
   return true;
 }
 
-export async function revoke() {
-  const session = await sessionReady();
-  await request("/api/v1/devices/revoke", {
-    method: "POST", token: session.accessToken,
-    body: { deviceId: session.deviceId },
-  });
-  return session.deviceId;
+export function revoke(expected, confirmDiscard) {
+  return withSync(() => navigator.locks.request("rssfitness-edits", async () => {
+    const session = await sessionReady(expected.accountId);
+    if (session.deviceId !== expected.deviceId)
+      throw Error("The connected device changed. Reload the reader.");
+    try {
+      await flush(session);
+    } catch (error) {
+      const pending = await db.getProOperations(session.accountId, Infinity);
+      if (!pending.length) throw error;
+      if (!confirmDiscard(pending.length)) return null;
+    }
+    const result = await request("/api/v1/devices/revoke", {
+      method: "POST", session,
+      body: { deviceId: session.deviceId },
+    });
+    if (result.revoked !== true) throw Error("Pro did not confirm sign-out.");
+    await db.clearProLocal(session);
+    return session.deviceId;
+  }));
 }
 
 async function saveLayout(layout, session) {
   session ??= await sessionReady();
-  await request("/api/v1/library", {method:"PATCH",token:session.accessToken,body:{layout}});
+  await request("/api/v1/library", {method:"PATCH",session,body:{layout}});
 }
 async function makePrivate(feed,replacement) {
   await syncNow();
-  const session=await sessionReady();
+  const session=await sessionReady(feed.pro.accountId);
   const {id}=await request("/api/v1/feeds/private", {
-    method:"POST",token:session.accessToken,
+    method:"POST",session,
     body:{url:replacement||feed.sourceUrl,publicFeedId:feed.pro.feedId,title:feed.title,folder:feed.folder}
   });
-  await db.putProSource(session.accountId,feed.sourceUrl,id,"private");
+  if (!id || typeof id !== "string") throw Error("Pro did not confirm the private feed.");
+  await db.putProSource(session,feed.sourceUrl,id,"private");
   await syncNow();
   return "pro:private:"+id;
 }
-globalThis.rssProSync = { saveLayout, makePrivate, syncSelected, syncNow, queueChanges, updateFeed, unsubscribe, revoke, loadProfile };
+globalThis.rssProSync = { saveLayout, makePrivate, syncSelected, syncNow, updateFeed, unsubscribe, revoke, loadProfile };

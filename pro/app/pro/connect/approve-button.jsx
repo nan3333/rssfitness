@@ -1,34 +1,23 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useState } from "react";
+import { ConnectionReview, normalizeCode } from "../extension-connect.jsx";
 
 export default function ApproveButton() {
-  const [input, setInput] = useState("");
-  const [state, setState] = useState("");
-  async function approve(event) {
+  const { userId } = useAuth();
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  if (code) return <ConnectionReview key={userId + code} userCode={code} onClose={() => setCode("")} />;
+  function review(event) {
     event.preventDefault();
-    const userCode = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (!/^[A-Z2-9]{10}$/.test(userCode)) {
-      setState("Enter the 10-character code shown in the extension.");
-      return;
-    }
-    setState("Approving this browser…");
-    try {
-      const response = await fetch("/api/v1/devices/approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userCode }),
-      });
-      const body = await response.json();
-      if (response.status === 402) {
-        location.assign("/pro");
-        return;
-      }
-      if (!response.ok) throw new Error(body.error || "Approval failed");
-      setState("Browser approved. Return to RSS fitness; it will finish connecting automatically.");
-    } catch (error) {
-      setState(error.message);
-    }
+    const value = normalizeCode(new FormData(event.currentTarget).get("code"));
+    setError(value ? "" : "Enter the 10-character code shown in the extension.");
+    setCode(value);
   }
-  return <form className="actions" onSubmit={approve}><label>Extension code<input value={input} onChange={(event) => setInput(event.target.value)} inputMode="text" autoComplete="off" maxLength={11} /></label><button className="primary" type="submit">Approve this browser</button><span className="status" role="status">{state}</span></form>;
+  return <form className="actions" onSubmit={review}>
+    <label>Extension code<input name="code" inputMode="text" autoComplete="off" maxLength={11} /></label>
+    <button className="primary" type="submit">Review browser</button>
+    <span className="status" role="status">{error}</span>
+  </form>;
 }

@@ -2,7 +2,9 @@
 
 ## Production readiness
 
-**December 15, 2026 · Staging verified · Paid launch on hold**
+**December 18, 2026 · Staging verified · Paid launch on hold**
+
+See the [0.5.1 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 
@@ -11,11 +13,11 @@ The [staging workflow](../.github/workflows/build.yml) tests and deploys both Ve
 | Build and deployment | Verified on staging | GitHub tests passed. Both projects deployed with the rotated secret. The protected web app served the landing page and Pro. Anonymous library requests returned 401. |
 | Background collection | Verified on staging | A scheduled run collected 32 entries from an encrypted test feed. The jobs host rejected unauthenticated collection and returned 404 for the Pro page. Cron checks every five minutes. Feeds default to hourly refresh. |
 | Private feed handling | Verified on staging | Local and hosted private feeds use separate key scopes. The collector decrypted a test link. Publisher passwords are unsupported. A production key recovery drill remains open. |
-| Billing | Partially verified | Stripe sandbox subscription creation, cancellation and duplicate delivery were checked. Invalid signatures returned 400. Both paid checkout journeys, renewals, failed payments and plan changes still need end-to-end verification. |
+| Billing | Test Clocks passed | Monthly and annual Stripe sandbox cancellation, renewal, decline, seven-day cutoff and recovery passed with real Stripe events replayed locally. Verify deployed webhook delivery, portal recovery, reader access and plan changes after migration 0006. |
 | Database migrations | Verified on staging | The clone and shared test database matched 0001. Both accepted the baseline and migrations through 0003, then a clean repeat run. A rollback-only test preserved a star and a recent entry while removing an old unstarred entry. |
 | Storage and stars | Automated tests passed | The private article quota was tested at 250 MB and one byte over. Both public and private stars beyond the newest 100 entries sync. Shared public content is outside the allowance. |
 | Recovery | Rehearsed on test data | A local backup restored into a fresh database. The Neon clone recovered a local private link and the separate staging key backup decrypted a synthetic private feed. Production needs its own restore drill. |
-| Reader and account isolation | Independent review pending | Synthetic extension import, privacy, retry and recovery tests passed. A separate reviewer must verify the running system with two accounts. |
+| Reader and account isolation | Multi-account feed check passed | The project owner verified feed separation using multiple accounts. Recheck revoked devices, queued edits and account switching on the final build. |
 | Production infrastructure | Pending | Dedicated database, live provider settings, recovery, monitoring, release controls and domain cutover remain open. The staging workflow cannot publish the live app. |
 
 ### Remaining steps in order
@@ -52,7 +54,18 @@ For agent access, use a project-scoped [Neon read-only OAuth grant](https://gith
 
 The web project `rssfitness` uses a protected Vercel Preview. The separate `rssfitness-staging-jobs` project uses its own production slot for Vercel Cron with sandbox credentials only. Never attach the application repository directly to the jobs project. The source allowlist in `scripts/staging-files.js` limits its routes to the signed Stripe callback and authenticated collector. Its five-minute cron checks for eligible feeds. The refresh interval remains 60 minutes. The jobs deployment needs STAGING_JOBS=1, CRON_SECRET, DATABASE_URL_WORKER, DATABASE_URL, FEED_KEYRING, a restricted Stripe test key, test prices and its own webhook secret. The web preview needs DATABASE_URL, FEED_KEYRING, test Clerk and Stripe configuration, and PUBLIC_APP_URL. The app and jobs service must share the same test database, test prices and preview keyring. Never reuse the Stripe CLI listener secret. Use separate Stripe accounts or sandboxes for staging and production.
 
-Apply migrations through [0005](db/migrations/0005_feed_titles.sql) before deploying either service. Publisher titles are populated on the next successful check. Existing personal names remain on subscriptions. Clearing the optional name restores the publisher title.
+### Candidate cutover through 0011
+
+Pause checkout, API writes and reads of private data, webhook processing, immediate dispatch and scheduled collection together. Drain old work, record an approved inventory and verify a protected recovery point. Preserve unprocessed provider deliveries. Apply migrations in order through 0011 with the pinned owner. They add sync tombstones and pruning locks (0007), private enrollment keys (0008), checkout attempts (0009), erasure protections (0010) and feed selection (0011). Repeating the migration runner must make no changes.
+
+1. Check [sync cleanup](../docs/runbooks/sync-cleanup.md) and run [private maintenance](../docs/runbooks/private-maintenance.md) before opening the app. Rotate exposed sources and complete cleanup for each environment.
+2. Follow [billing reconciliation](../docs/runbooks/billing-reconciliation.md). Confirm the first unpaid renewal for every overdue account. Replaying a processed event is deduplicated. Resolve old open sessions, duplicate subscriptions and unknown prices before allowing checkout or erasure.
+3. Start matching app and worker versions under restricted access. Resume signed callbacks and reconcile transitions during downtime. Test entitlement boundaries, downgrade selection, paused feeds and restoration of Plus. Validate [collection health](../docs/runbooks/collection-health.md) and rehearse [erasure and restore](../docs/runbooks/account-erasure.md) before public access. Assign daily inactivity review and verify the 30-day backup limit.
+4. On failure keep traffic and jobs paused. Prefer a reviewed forward correction. An old app can reintroduce unsafe behavior. A database restore loses later writes, requires replay of billing changes and must honor deletion records before reopening. Never restore an unsanitized backup to an exposed service.
+
+New failed renewals have at most 168 hours of grace from Stripe’s item period start. Retries and later unpaid periods cannot extend it. Earlier cancellation or an earlier period end takes priority. A paid recovery clears the deadline. The raw subscription period stays in billing_subscriptions. The effective end controls the reader, sync, Plus limits and collector. A past-due account with expired access is directed to its existing billing portal, preventing an additional checkout while Stripe can retry.
+
+The worker rechecks eligibility at job selection and before loading the source. A private feed needs an eligible account and a shared public source needs at least one eligible subscriber. Expiry leaves the jobs in place for automatic resumption on the next due check after payment. Collection requires a dated entitlement, including for manually provisioned test accounts.
 
 The staging deployment script generates a shared `STAGING_COLLECTION_TOKEN` for each pair of deployments. After saving subscriptions or accepting a manual refresh, the preview sends the affected IDs to the authenticated collector at `https://rssfitness-staging-jobs.vercel.app/api/cron/collect`. The token is separate from the cron secret. Deploy both projects together. Older previews fall back to the five-minute schedule. In a combined deployment, the app runs the same worker after responding using `DATABASE_URL_WORKER`.
 
@@ -87,9 +100,9 @@ Before migrations, retain a provider recovery point and a separately encrypted c
 
 Use [the environment template](.env.example). Only the Clerk publishable key belongs in a public variable. Supply server secrets through Vercel environment settings. Use separate keyrings for staging and production. Never deploy LOCAL_FEED_KEY.
 
-Apply migration `0004_pro_plus.sql` before deploying either service. Existing subscriptions default to Pro. Both services need the same four distinct price IDs in `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`, `STRIPE_PRICE_PLUS_MONTHLY` and `STRIPE_PRICE_PLUS_YEARLY`.
+Existing subscriptions without a tier default to Pro. Both services need the same four distinct price IDs in `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`, `STRIPE_PRICE_PLUS_MONTHLY` and `STRIPE_PRICE_PLUS_YEARLY`.
 
-Configure Clerk redirects for the exact deployment domain, the Stripe portal and a signed subscription webhook at `/api/webhooks/stripe`. See [sandbox tests](STRIPE_SANDBOX.md). With the intended environment injected, run `npm --prefix pro run check:deploy` for staging or append `-- --live` for production. This checks configuration shape only. Never export production secrets into a public CI job.
+Configure Clerk redirects for the exact deployment domain, the Stripe portal and a signed subscription webhook at `/api/webhooks/stripe`. See [sandbox tests](STRIPE_SANDBOX.md). With the intended environment injected, run `npm --prefix pro run check:deploy -- --staging-web`, substituting `--staging-jobs` on the jobs service or `--live` on the combined production service. This checks configuration shape only. Never export production secrets into a public CI job. Keep LIVE_CHECKOUT unset until launch approval, private support at support@rss.fitness, provider settings, retention and all release checks are verified. Only the explicit value `enabled` opens live sales. Removing it stops new requests. Existing hosted sessions still need separate review.
 
 Vercel Cron calls `/api/cron/collect` each minute in production. Set a random `CRON_SECRET` with at least 32 characters. Use a separate staging project for scheduled tests. Do not run the long-lived worker alongside the scheduled collector by default. For local development use `npm run worker` from pro. Restart it after code or key changes.
 

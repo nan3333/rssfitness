@@ -4,6 +4,7 @@ import { unzipSync } from "fflate";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 const { version } = JSON.parse(fs.readFileSync("package.json"));
 const target = process.argv.includes("--edge") ? "edge" : "chrome";
 fs.mkdirSync("test-output", { recursive: true });
@@ -12,11 +13,14 @@ const dir = path.join(root, "extension");
 fs.mkdirSync(dir);
 let url;
 for (const build of ["0.1.0", version]) {
-  const files = unzipSync(
-    fs.readFileSync(
-      "release/v" + build + "/rssfitness-" + build + "-" + target + ".zip",
-    ),
-  );
+  const archived = "release/v" + build + "/rssfitness-" + build + "-" + target + ".zip";
+  // Chrome and Edge 0.1.0 shipped identical bytes. Pin the fallback too.
+  const bytes = fs.readFileSync(build === "0.1.0" && !fs.existsSync(archived)
+    ? "tests/fixtures/rssfitness-0.1.0-chromium.zip" : archived);
+  if (build === "0.1.0")
+    assert.equal(createHash("sha256").update(bytes).digest("hex"),
+      "ff1b7a1bd58f0a0767dfc62c59e09c5dfa54f0a8f409fd4852f8646ba74840af");
+  const files = unzipSync(bytes);
   for (const [name, data] of Object.entries(files)) {
     assert(/^[\w-]+\.\w+$/.test(name));
     fs.writeFileSync(path.join(dir, name), data);

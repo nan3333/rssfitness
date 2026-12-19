@@ -1,0 +1,142 @@
+import { checkoutBranding } from "../branding.js";
+import { transaction } from "./db.js";
+import { HttpError } from "./http.js";
+import { appUrl } from "./stripe.js";
+
+const conflict = () => new HttpError(409, "CHECK_BILLING_STATUS");
+const unavailable = () => new HttpError(503, "CHECKOUT_UNAVAILABLE");
+const requestOptions = { timeout: 6000, maxNetworkRetries: 0 };
+
+async function lockEligibleAccount(client, accountId, customerId) {
+  const owner = await client.query(
+    `SELECT a.id FROM accounts a JOIN billing_customers c ON c.account_id=a.id
+     WHERE a.id=$1 AND a.deleted_at IS NULL AND c.stripe_customer_id=$2 FOR UPDATE OF a`,
+    [accountId, customerId],
+  );
+  if (!owner.rowCount) throw conflict();
+  // The webhook takes the same account lock. Recheck after waiting, even
+  // when the earlier page load or membership lookup allowed checkout.
+  const billing = await client.query(
+    `SELECT 1 FROM entitlements WHERE account_id=$1
+       AND status IN ('active','trialing','grace') AND current_period_end > now()
+     UNION ALL SELECT 1 FROM billing_subscriptions WHERE account_id=$1
+       AND status NOT IN ('canceled','incomplete_expired') LIMIT 1`,
+    [accountId],
+  );
+  if (billing.rowCount) throw conflict();
+}
+
+function verifySession(session, attempt, sessionId) {
+  if (
+    session.id !== sessionId ||
+    !sessionId ||
+    session.customer !== attempt.customer_id ||
+    session.mode !== "subscription" ||
+    session.client_reference_id !== attempt.attempt_id ||
+    session.livemode !== /^[rs]k_live_/.test(process.env.STRIPE_SECRET_KEY)
+  )
+    throw unavailable();
+}
+
+async function resolveAttempt(client, stripe, attempt, priceId) {
+  const sessions = stripe.checkout.sessions;
+  let sessionId = attempt.session_id;
+  if (!sessionId) {
+    // An uncertain create must use the *same* key and expiry. Never retry
+    // an unresolved attempt beyond its safe window or infer it was unpaid.
+    const created = Math.floor(+attempt.created_at / 1000);
+    if (Date.now() >= (created + 6 * 3600) * 1000) throw unavailable();
+    const base = appUrl();
+    const session = await sessions.create(
+      {
+        mode: "subscription",
+        branding_settings: checkoutBranding,
+        customer: attempt.customer_id,
+        client_reference_id: attempt.attempt_id,
+        subscription_data: {
+          metadata: { checkout_attempt: attempt.attempt_id },
+        },
+        expires_at: created + 12 * 3600,
+        payment_method_configuration:
+          process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION || undefined,
+        line_items: [{ price: attempt.price_id, quantity: 1 }],
+        success_url: `${base}/pro?checkout=complete`,
+        cancel_url: `${base}/pro?checkout=cancelled`,
+        allow_promotion_codes: false,
+      },
+      {
+        ...requestOptions,
+        idempotencyKey: "checkout-v4-" + attempt.attempt_id,
+      },
+    );
+    sessionId = session.id;
+    verifySession(session, attempt, sessionId);
+    await client.query(
+      "UPDATE billing_checkout_attempts SET session_id=$2 WHERE account_id=$1",
+      [attempt.account_id, sessionId],
+    );
+  }
+  // A replay of create can return the original open response even after
+  // payment. Retrieve the actual state before sending any checkout link.
+  const session = await sessions.retrieve(sessionId, {}, requestOptions);
+  verifySession(session, attempt, sessionId);
+  if (session.status === "open") {
+    if (attempt.price_id === priceId) {
+      if (!session.url || new URL(session.url).protocol !== "https:")
+        throw unavailable();
+      return session.url;
+    }
+    // Changing plan invalidates the old tab before reserving another link.
+    // A concurrent payment makes expiration fail and stops replacement.
+    const expired = await sessions.expire(sessionId, {}, requestOptions);
+    verifySession(expired, attempt, sessionId);
+    if (expired.status !== "expired") throw conflict();
+  } else if (session.status === "complete") {
+    const closed = await client.query(
+      `SELECT 1 FROM billing_subscriptions WHERE account_id=$1 AND stripe_subscription_id=$2
+       AND status IN ('canceled','incomplete_expired')`,
+      [attempt.account_id, session.subscription],
+    );
+    if (!closed.rowCount) throw conflict();
+  } else if (session.status !== "expired") throw unavailable();
+  await client.query(
+    "DELETE FROM billing_checkout_attempts WHERE account_id=$1",
+    [attempt.account_id],
+  );
+  return null;
+}
+
+export async function checkoutUrl(stripe, accountId, customerId, priceId) {
+  // Commit a reservation *before* any provider request. Keep the second
+  // transaction bounded and serialized with other checkout and webhook work.
+  for (let pass = 0; pass < 2; pass++) {
+    await transaction(
+      async (client) => {
+        await lockEligibleAccount(client, accountId, customerId);
+        await client.query(
+          `INSERT INTO billing_checkout_attempts(account_id,customer_id,price_id)
+         VALUES($1,$2,$3) ON CONFLICT (account_id) DO NOTHING`,
+          [accountId, customerId, priceId],
+        );
+      },
+      { accountId },
+    );
+    const url = await transaction(
+      async (client) => {
+        await lockEligibleAccount(client, accountId, customerId);
+        const {
+          rows: [attempt],
+        } = await client.query(
+          "SELECT * FROM billing_checkout_attempts WHERE account_id=$1 FOR UPDATE",
+          [accountId],
+        );
+        if (!attempt) return null;
+        if (attempt.customer_id !== customerId) throw conflict();
+        return resolveAttempt(client, stripe, attempt, priceId);
+      },
+      { accountId },
+    );
+    if (url) return url;
+  }
+  throw conflict();
+}

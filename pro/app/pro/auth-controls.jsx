@@ -32,14 +32,7 @@ export function PlanChoices({ signedIn, tier = "pro" }) {
   </div>;
 }
 
-export function SwitchAccount() {
-  const { user } = useUser();
-  const { signOut } = useClerk();
-  const email = user?.primaryEmailAddress?.emailAddress;
-  return <button className="loginLink" onClick={() => signOut({ redirectUrl: "/pro" })}>
-    {email ? "Sign out of " + email : "Sign out"} to switch accounts
-  </button>;
-}
+export { SwitchAccount } from "./switch-account.jsx";
 
 export function AuthControls() {
   const { isLoaded, isSignedIn } = useAuth();

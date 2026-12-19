@@ -24,7 +24,7 @@ const bundle = await build({
     setup(builder) {
       builder.onResolve({ filter: /^@clerk\/nextjs$/ }, () => ({ path: "auth", namespace: "mock" }));
       builder.onLoad({ filter: /.*/, namespace: "mock" }, () => ({
-        contents: "export const useAuth = () => window.testAuth;",
+        contents: "export const useAuth = () => window.testAuth, useUser = () => ({}), useClerk = () => ({});",
       }));
     },
   }],
@@ -36,6 +36,7 @@ const browser = await chromium.launch();
 try {
   for (const [status, plan, expected, query] of [
     ["inactive", "monthly", ["monthly"]],
+    ["paused", "monthly", ["monthly"]],
     ["inactive", "yearly", ["yearly"]],
     ["inactive", "plus-monthly", ["plus-monthly"]],
     ["inactive", "plus-yearly", ["plus-yearly"]],
@@ -65,9 +66,10 @@ try {
             if (current === "inactive") setTimeout(() => { confirmed = true; }, 500);
             return route.fulfill({ json: { status: current } });
           }
-          return route.fulfill({ json: { status } });
+          return route.fulfill({ json: { status: status === "paused" ? "inactive" : status } });
         case "/api/v1/billing/checkout":
           requests.push(request.postDataJSON().plan);
+          if (status === "paused") return route.fulfill({ status: 503, json: { error: "CHECKOUT_PAUSED" } });
           return route.fulfill({ json: { url: "#checkout" } });
         default:
           return route.abort();
@@ -76,7 +78,7 @@ try {
     await page.goto("https://preview.test/pro?" + (query || "plan=" + plan));
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
-    if (expected.length) {
+    if (expected.length && status !== "paused") {
       await page.waitForURL("https://preview.test/pro#checkout");
     } else {
       await page.getByText(status === "overdue" ? "Account and billing" :

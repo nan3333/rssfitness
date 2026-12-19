@@ -120,6 +120,10 @@ try {
   await p.reload();
   await p.waitForSelector(".row");
   await p.screenshot({ path: "store/screenshots/inbox.png" });
+  // The sample is a complete feed entry on a fictional domain.
+  await p.click("#settings");
+  await p.selectOption("#defaultreading", "feed");
+  await p.keyboard.press("Escape");
   await p.click("#themeToggle");
   await p.click(".row");
   await p.waitForSelector(".storyText blockquote");
