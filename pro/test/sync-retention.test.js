@@ -73,15 +73,25 @@ test("device and web state survive pruning, stale replay skips removed articles 
   const submit = (...operations) => push(request({ operations }));
   const edit = itemId => web(request(op(0, pub, itemId)));
   const checkLock = () => {
+    const accountLock = queries.findIndex(q => /FROM accounts WHERE id=\$1 AND deleted_at IS NULL FOR UPDATE/.test(q));
     const lock = queries.findIndex(q => q.includes("FOR SHARE OF f"));
     const write = queries.findIndex(q => q.includes("INSERT INTO sync_operations"));
-    assert.ok(lock >= 0 && lock < write);
+    const commit = queries.indexOf("COMMIT", accountLock);
+    assert.ok(accountLock >= 0 && accountLock < lock && lock < write && write < commit);
     queries.length = 0;
   };
   assert.equal((await submit(first, personal)).status, 200);
   checkLock();
   assert.equal((await edit("web")).status, 200);
   checkLock();
+  const pageAfter = after => changes(new Request("https://example.test/api/v1/changes?after=" + after,
+    { headers: request().headers }));
+  assert.equal((await pageAfter("9223372036854775808")).status,400);
+  const page = await (await pageAfter("0")).json();
+  assert.equal(page.changes.length,3);
+  const next = await (await pageAfter(page.changes[1].account_sequence)).json();
+  assert.deepEqual(next.changes,[page.changes[2]]);
+  assert.equal(next.cursor,page.cursor);
   await db.exec("RESET ROLE; SET ROLE pro_worker");
   await db.query("SELECT prune_public_feed_entries($1)", [pub]);
   await db.exec(`RESET ROLE; SET ROLE pro_app; SET app.account_id='${account}'`);

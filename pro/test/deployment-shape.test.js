@@ -33,6 +33,11 @@ const jobs = { ...staging, ...worker, STAGING_JOBS: "1", VERCEL_ENV: "production
 
 test("production preflight pins the app and checks runtime prices and exact role", () => {
   assert.deepEqual(deploymentIssues(live, "--live"), []);
+  const open = { ...live, LIVE_CHECKOUT:"enabled" };
+  for (const limit of [undefined,"0","3"])
+    assert.match(deploymentIssues({...open, COLLECTION_ACCOUNT_LIMIT:limit},"--live").join(), /COLLECTION_ACCOUNT_LIMIT/);
+  assert.deepEqual(deploymentIssues({...open, COLLECTION_ACCOUNT_LIMIT:"2"},"--live"),[]);
+  assert.match(deploymentIssues({...open, COLLECTION_ACCOUNT_LIMIT:"2", FEED_REFRESH_MINUTES:"15"},"--live").join(), /COLLECTION_ACCOUNT_LIMIT/);
   const duplicate = { ...live, STRIPE_PRICE_MONTHLY: " price_yearly " };
   assert.throws(() => configuredPrices(duplicate), /STRIPE_NOT_CONFIGURED/);
   assert.ok(deploymentIssues(duplicate, "--live").includes("Use distinct Stripe prices"));

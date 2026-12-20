@@ -117,6 +117,7 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
   const { feed, folder } = draft;
   const replacement = useRef(null);
   const [forced, setForced] = useState(false);
+  const [pauseLocal, setPauseLocal] = useState(feed?.pro ? true : !!feed?.localPaused);
   const personal = needsPrivacy(feed?.sourceUrl || feed?.url);
   const ref = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -140,6 +141,8 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
     setMessage(feed ? "Saving…" : "Checking feed…");
     try {
       if (feed) {
+        if (!feed.pro && !host.cloud && pauseLocal !== !!feed.localPaused)
+          data.localPaused = pauseLocal;
         await host.edit(feed, data);
         saved(feed.url);
       } else {
@@ -164,14 +167,16 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
     if (
       !confirm(
         feed.pro
-          ? "Remove this subscription and its starred articles from your Pro account?"
+          ? "Remove this subscription and its starred articles from your Pro account?" +
+            (feed.retainedLocal ? "\n\nYour local copy and its stars will stay in this browser. " +
+              (pauseLocal ? "Local feed updates will be paused." : "This browser will contact the publisher directly for updates.") : "")
           : "Remove this subscription including saved and starred articles?",
       )
     )
       return;
     setBusy(true);
     try {
-      await host.remove(feed);
+      await host.remove(feed, pauseLocal);
       saved("all");
     } catch (e) {
       setMessage(e.message);
@@ -286,6 +291,15 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
           />
         </label>
         {feed && <Preferences values={feed} />}
+        {feed && !host.cloud && (!feed.pro || feed.retainedLocal) && <>
+          <label className="localPause">
+            <input type="checkbox" checked={pauseLocal} disabled={busy}
+              onChange={event => setPauseLocal(event.target.checked)} />
+            {feed.pro ? "Pause local updates if I unsubscribe from Pro" : "Pause local feed updates"}
+          </label>
+          {feed.pro && <p>Unsubscribing keeps your local copy and its stars. Without a pause,
+            this browser will check the publisher directly. Change this later in Edit feed.</p>}
+        </>}
         {feed ? (
           <p id="details">
             {personal

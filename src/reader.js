@@ -232,8 +232,8 @@ const host = {
       (current) => current && { ...current, ...data, modified: Date.now() },
     );
   },
-  async remove(feed) {
-    if (feed.pro) await globalThis.rssProSync.unsubscribe(feed);
+  async remove(feed, pauseLocal) {
+    if (feed.pro) await globalThis.rssProSync.unsubscribe(feed, pauseLocal);
     else await db.remove(feed.url);
   },
   beforeSettings() {

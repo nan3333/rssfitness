@@ -13,6 +13,12 @@ export async function checkDemo(origin) {
         page.setDefaultTimeout(7000);
         const errors = [];
         const external = [];
+        // Collect only directive/category. Never export URLs, samples or policy contents.
+        const violations = [];
+        await page.exposeFunction("recordDirective", (directive, disposition) =>
+          violations.push([directive, disposition]));
+        await page.addInitScript(() => document.addEventListener("securitypolicyviolation",
+          event => window.recordDirective(event.effectiveDirective, event.disposition)));
         page.on("pageerror", (error) => errors.push(error.message));
         page.on("request", (request) => {
           const url = new URL(request.url());
@@ -121,6 +127,21 @@ export async function checkDemo(origin) {
         );
         assert.deepEqual(external, []);
         assert.deepEqual(errors, []);
+        assert.deepEqual(violations, []);
+        // Use a parser-inserted script, since strict-dynamic trusts scripts
+        // created by the page loader. This test changes only loopback HTML.
+        await page.route(origin + "/demo", async route => {
+          const response = await route.fetch();
+          const body = (await response.text()).replace("<head>",
+            "<head><script>window.trialExecuted = true</script>");
+          await route.fulfill({ response, body });
+        });
+        await page.goto(origin + "/demo");
+        assert.equal(await page.evaluate(() => window.trialExecuted), true);
+        for (let attempt = 0; attempt < 40 && !violations.length; attempt++)
+          await new Promise(resolve => setTimeout(resolve, 50));
+        assert.ok(violations.some(([directive, mode]) => /^script-src(-elem)?$/.test(directive) && mode === "report"),
+          "Missing report-only positive control in " + engine.name());
         console.log(
           engine.name(),
           width,

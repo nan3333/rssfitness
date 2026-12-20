@@ -118,7 +118,7 @@ async function refresh(f, probe = false) {
   }
 }
 async function run(force = false, only) {
-  const queue = (await list()).filter((f) => !f.pro).filter((f) =>
+  const queue = (await list()).filter((f) => !f.pro && !f.localPaused).filter((f) =>
     only ? f.url === only : force || !(f.due > Date.now()),
   );
   if (!queue.length) {

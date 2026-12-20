@@ -52,13 +52,37 @@ test("subscription expiry, replay and bounded failed-renewal grace", async (t) =
   }
   await deliver("evt_schedule", "updated", scheduled);
   const row = await membership(account);
+  assert.equal(row.cancel_at_period_end, true);
   assert.equal(isEntitled(row, end * 1000 - 1), true);
   assert.equal(isEntitled(row, end * 1000), false);
   assert.equal(isEntitled(row, end * 1000 + 86400000), false);
 
+  current = { ...scheduled, cancel_at_period_end: false, cancel_at: null };
+  await deliver("evt_resume", "updated", current);
+  assert.equal((await membership(account)).cancel_at_period_end, false);
+  // The retrieved subscription wins even over a signed, delayed update.
+  await deliver("evt_delayed_schedule", "updated", scheduled);
+  assert.equal((await membership(account)).cancel_at_period_end, false);
+  assert.equal((await deliver("evt_schedule", "updated", scheduled)).duplicate, true);
+  assert.equal((await membership(account)).cancel_at_period_end, false);
+  current = { ...current, cancel_at: end - 600 };
+  await deliver("evt_custom", "updated", current);
+  assert.equal((await membership(account)).cancel_at_period_end, null);
+  current = { ...current, cancel_at: end };
+  await deliver("evt_explicit", "updated", current);
+  assert.equal((await membership(account)).cancel_at_period_end, true);
+  // Never describe a second overlapping subscription as the whole account.
+  current = { ...scheduled, id: "sub_overlap", cancel_at_period_end: false };
+  await deliver("evt_overlap", "created", current);
+  assert.equal((await membership(account)).cancel_at_period_end, null);
+  current = { ...current, status: "canceled" };
+  await deliver("evt_overlap_end", "deleted", current);
+  assert.equal((await membership(account)).cancel_at_period_end, true);
+
   current = { ...scheduled, status: "canceled", ended_at: end };
   await deliver("evt_end", "deleted", current);
   assert.equal((await membership(account)).status, "cancelled");
+  assert.equal((await membership(account)).cancel_at_period_end, null);
   assert.equal((await deliver("evt_end", "deleted", current)).duplicate, true);
   await deliver("evt_late", "updated", scheduled);
   assert.equal(isEntitled(await membership(account)), false);
@@ -82,6 +106,7 @@ test("subscription expiry, replay and bounded failed-renewal grace", async (t) =
   assert.equal(grace.status, "grace");
   assert.equal(grace.tier, "plus");
   assert.equal(grace.payment_due, true);
+  assert.equal(grace.cancel_at_period_end, null);
   assert.equal(+grace.current_period_end, (now + day) * 1000);
   current = unpaid(now);
   await deliver("evt_retry", "updated", current);

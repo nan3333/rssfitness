@@ -1,5 +1,12 @@
 # RSS fitness changelog
 
+## 0.5.2 · Staging candidate
+
+- Pause updates by default when keeping a local copy of a removed Pro feed. Resume updates whenever you choose.
+- Use the keyboard to navigate the narrow reader menu and hear store links announced by their visible names.
+- See whether your subscription ends or renews when the billing provider confirms the schedule.
+- Improve synchronization for large libraries and concurrent edits across devices.
+
 ## 0.5.1 · Staging candidate
 
 - Check the matching browser code before approving a connection. Keep unconfirmed edits queued and review conflicts before signing out.

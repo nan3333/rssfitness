@@ -9,7 +9,7 @@ import { migrate } from "../db/migrate.js";
 import { stripeClient } from "../lib/server/stripe.js";
 import { membership } from "../lib/server/membership.js";
 import { POST as webhook } from "../app/api/webhooks/stripe/route.js";
-import { reconcileOverdue } from "../scripts/reconcile-overdue.js";
+import { reconcileOverdue, reconcileRenewals } from "../scripts/reconcile-overdue.js";
 
 test("one payable checkout survives retries, plan changes and a delayed webhook", async (t) => {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -52,6 +52,14 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
     },
   });
   const { POST } = await import("../app/api/v1/billing/checkout/route.js");
+  const { GET: billingStatus } = await import("../app/api/v1/billing/status/route.js");
+  const { POST: openPortal } = await import("../app/api/v1/billing/portal/route.js");
+  const status = async () => {
+    const response = await billingStatus();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    return response.json();
+  };
   const { GET } = await import("../app/api/v1/library/route.js");
   const { resolveAccount, digest } = await import("../lib/server/auth.js");
   hooks.deregister();
@@ -169,6 +177,41 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
   assert.equal((await deliver("evt_active")).duplicate, false);
   assert.equal((await checkout("monthly")).status, 409);
   assert.equal((await membership(account)).status, "active");
+  // The first delivery had no schedule. A manual refresh verifies live
+  // provider state without reusing a signed event or changing entitlement.
+  const legacy = await status();
+  assert.equal(legacy.cancelAtPeriodEnd, null);
+  assert.equal(legacy.status, "active");
+  let marker;
+  t.mock.method(stripe.billingPortal.sessions, "create", async (details) => {
+    assert.equal(details.customer, customer);
+    const url = new URL(details.return_url);
+    assert.equal(url.origin + url.pathname, "https://reader.test/pro/account");
+    assert.equal(url.searchParams.get("billing"), "return");
+    marker = Number(url.searchParams.get("since"));
+    assert(Number.isSafeInteger(marker) && marker >= Date.parse(legacy.billingUpdatedAt));
+    return { url: "https://portal.test/" };
+  });
+  assert.equal((await openPortal()).status, 200);
+  sub.cancel_at_period_end = true;
+  assert.deepEqual(await reconcileRenewals(stripe), {
+    apply:false, inspected:1, active:1, unknown:0, changedAccounts:1,
+  });
+  assert.deepEqual(await status(), legacy);
+  const period = sub.items.data[0].current_period_end;
+  sub.items.data[0].current_period_end++;
+  await assert.rejects(reconcileRenewals(stripe, true), /RENEWAL_STATE_MISMATCH/);
+  sub.items.data[0].current_period_end = period;
+  sub.customer = "cus_wrong";
+  await assert.rejects(reconcileRenewals(stripe, true), /INCOMPLETE/);
+  sub.customer = customer;
+  assert.deepEqual(await status(), legacy);
+  assert.equal((await reconcileRenewals(stripe, true)).changedAccounts, 1);
+  assert.equal((await reconcileRenewals(stripe, true)).changedAccounts, 0);
+  assert.deepEqual(await status(), { ...legacy, cancelAtPeriodEnd: true });
+  sub.cancel_at_period_end = false;
+  assert.equal((await reconcileRenewals(stripe, true)).changedAccounts, 1);
+  assert.deepEqual(await status(), { ...legacy, cancelAtPeriodEnd: false });
   await db.exec(`SET app.account_id='${account}'`);
   assert.equal(
     (await db.query("SELECT * FROM billing_checkout_attempts")).rows.length,
@@ -212,6 +255,8 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
   assert.equal((await deliver("evt_due")).duplicate, true);
   assert.equal(retrieval.mock.callCount(), before);
   assert.equal((await membership(account)).status, "grace");
+  assert.equal((await status()).cancelAtPeriodEnd, null);
+  assert.equal((await status()).billingUpdatedAt, null);
 
   // Simulate legacy renewal data. The latest service period started one day
   // ago but the oldest unpaid renewal was eight days ago.

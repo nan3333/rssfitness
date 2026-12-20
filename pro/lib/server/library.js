@@ -21,7 +21,11 @@ export async function libraryFeeds(client, accountId) {
        WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()}`,
     [accountId],
   );
-  return result.rows.map(row => row.paused ? { ...row, pending: false, initial: false, failed: false } : row);
+  return result.rows.map((row) =>
+    row.paused
+      ? { ...row, pending: false, initial: false, failed: false }
+      : row,
+  );
 }
 
 export async function libraryPage(client, accountId, cursor) {
@@ -32,8 +36,11 @@ export async function libraryPage(client, accountId, cursor) {
   const page = { accountId, entries: [] };
   if (first) {
     page.feeds = await libraryFeeds(client, accountId);
-    if (page.feeds.some(f => f.kind === "private"))
-      page.storage = { used: await privateUsage(client, accountId), limit: privateLimit };
+    if (page.feeds.some((f) => f.kind === "private"))
+      page.storage = {
+        used: await privateUsage(client, accountId),
+        limit: privateLimit,
+      };
     page.folders = (
       await client.query(
         "SELECT id,name,sort_order FROM folders WHERE account_id=$1 ORDER BY sort_order,name",
@@ -48,7 +55,53 @@ export async function libraryPage(client, accountId, cursor) {
         )
       ).rows[0]?.positions || [];
   }
-  const rows = (
+  // Enumerate only cheap membership keys. Explicitly bound the expensive
+  // lateral probes even if Postgres chooses a sort above the UNION. Fetch
+  // more windows for sparse feeds until we have a full page plus lookahead.
+  const ids = first
+    ? page.feeds.map((f) => f.feed_id).sort()
+    : (
+        await client.query(
+          `SELECT feed_id FROM public_feed_memberships
+          WHERE account_id=$1 AND removed_at IS NULL AND feed_id >= $2
+         UNION ALL
+         SELECT id FROM private_feeds
+          WHERE account_id=$1 AND removed_at IS NULL AND id >= $2 AND ${privateFeedFilter()}
+         ORDER BY feed_id`,
+          [accountId, feedId],
+        )
+      ).rows.map((f) => f.feed_id);
+  let size = Buffer.byteLength(JSON.stringify(page)) + 200;
+  for (let start = 0; start < ids.length;) {
+    const window = ids.slice(start, start + (start === 0 ? 8 : 32));
+    const rows = await entryWindow(
+      client,
+      accountId,
+      feedId,
+      itemId,
+      window,
+      Math.max(0, maxBytes - size),
+    );
+    for (const { overflow, ...row } of rows) {
+      size += Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (overflow || size > maxBytes || page.entries.length === 500) {
+        const last = page.entries.at(-1);
+        if (!last) throw Error("ENTRY_TOO_LARGE");
+        page.next = last.feed_id + "." + last.id;
+        return page;
+      }
+      page.entries.push(row);
+    }
+    start += window.length;
+  }
+  return page;
+}
+
+// Avoid transferring 501 full-size articles to return only a handful. The
+// database sends a sentinel for the first row over its raw payload budget.
+// JS still verifies actual serialized bytes (including escaping and metadata).
+async function entryWindow(client, accountId, feedId, itemId, ids, budget) {
+  return (
     await client.query(
       `
     WITH page AS (
@@ -59,24 +112,34 @@ export async function libraryPage(client, accountId, cursor) {
           AND m.feed_id IN (SELECT public.active_feed_ids($1))
           ORDER BY first_seen_at DESC,item_id LIMIT 100)
         UNION
-        SELECT s.item_id FROM public_entry_state s JOIN public_entries a USING(feed_id,item_id)
+        (SELECT s.item_id FROM public_entry_state s JOIN public_entries a USING(feed_id,item_id)
         WHERE s.account_id=$1 AND s.feed_id=m.feed_id AND s.is_starred
-      ) e WHERE m.account_id=$1 AND m.removed_at IS NULL AND (m.feed_id,e.item_id)>($2::uuid,$3::text)
+          AND s.item_id > CASE WHEN m.feed_id=$2 THEN $3 ELSE '' END
+        ORDER BY s.item_id LIMIT 501)
+      ) e WHERE m.account_id=$1 AND m.removed_at IS NULL AND m.feed_id=ANY($4::uuid[])
+          AND (m.feed_id,e.item_id)>($2::uuid,$3::text)
       UNION ALL
       SELECT p.id,e.item_id,'private'
       FROM private_feeds p
       CROSS JOIN LATERAL (
         (SELECT item_id FROM private_entries WHERE account_id=$1 AND feed_id=p.id ORDER BY first_seen_at DESC,item_id LIMIT 100)
         UNION
-        SELECT s.item_id FROM private_entry_state s JOIN private_entries a USING(account_id,feed_id,item_id)
+        (SELECT s.item_id FROM private_entry_state s JOIN private_entries a USING(account_id,feed_id,item_id)
         WHERE s.account_id=$1 AND s.feed_id=p.id AND s.is_starred
-      ) e WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()} AND (p.id,e.item_id)>($2::uuid,$3::text)
+          AND s.item_id > CASE WHEN p.id=$2 THEN $3 ELSE '' END
+        ORDER BY s.item_id LIMIT 501)
+      ) e WHERE p.account_id=$1 AND p.removed_at IS NULL AND ${privateFeedFilter()} AND p.id=ANY($4::uuid[])
+          AND (p.id,e.item_id)>($2::uuid,$3::text)
       ORDER BY feed_id,item_id LIMIT 501
-    )
+    ), details AS (
     ${["public", "private"]
       .map(
         (kind) => `
-      SELECT p.feed_id,p.item_id AS id,e.link,e.title,e.published_at AS "publishedAt",e.body,e.markup,e.images,
+      SELECT p.feed_id,p.item_id AS id,
+        CASE WHEN octet_length(e.link)<=8192 THEN e.link ELSE '' END AS link,
+        left(e.title,1000) AS title,e.published_at AS "publishedAt",left(e.body,64000) AS body,
+        CASE WHEN length(e.markup)<=256000 THEN e.markup ELSE '' END AS markup,
+        CASE WHEN octet_length(e.images::text)<=262144 THEN e.images ELSE '[]'::jsonb END AS images,
         COALESCE(s.is_read,false) AS read, COALESCE(s.is_starred,false) AS starred
       FROM page p JOIN ${kind}_entries e ON e.feed_id=p.feed_id AND e.item_id=p.item_id
         ${kind === "private" ? "AND e.account_id=$1" : ""}
@@ -84,20 +147,20 @@ export async function libraryPage(client, accountId, cursor) {
       WHERE p.kind='${kind}'`,
       )
       .join(" UNION ALL ")}
-      ORDER BY feed_id,id`,
-      [accountId, feedId, itemId],
+    ), measured AS (
+      SELECT *, sum(octet_length(title)+octet_length(link)+octet_length(body)
+               +octet_length(markup)+octet_length(images::text))
+        OVER (ORDER BY feed_id,id ROWS UNBOUNDED PRECEDING) AS bytes
+      FROM details
+    )
+    SELECT feed_id,id,bytes>$5 AS overflow,read,starred,"publishedAt",
+           CASE WHEN bytes<=$5 THEN title END AS title,
+           CASE WHEN bytes<=$5 THEN link END AS link,
+           CASE WHEN bytes<=$5 THEN body END AS body,
+           CASE WHEN bytes<=$5 THEN markup END AS markup,
+           CASE WHEN bytes<=$5 THEN images END AS images
+    FROM measured ORDER BY feed_id,id`,
+      [accountId, feedId, itemId, ids, budget],
     )
   ).rows;
-  let size = Buffer.byteLength(JSON.stringify(page)) + 200;
-  for (const row of rows) {
-    size += Buffer.byteLength(JSON.stringify(row)) + 1;
-    if (size > maxBytes || page.entries.length === 500) {
-      const last = page.entries.at(-1);
-      if (!last) throw Error("ENTRY_TOO_LARGE");
-      page.next = last.feed_id + "." + last.id;
-      break;
-    }
-    page.entries.push(row);
-  }
-  return page;
 }

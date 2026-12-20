@@ -24,6 +24,45 @@ Never paste identities, private links, connection strings or payloads into repor
    callbacks and an interrupted create response. Confirm a single payable link
    and one intended subscription and invoice. Verify portal and cancellation.
 
+## Confirm cancellation and resumption
+
+Apply 0013 before updating the app or callback service. It adds one nullable
+boolean to billing_subscriptions without a table backfill. Allow for a brief
+table lock. Deploy matching callback and web versions together. Keep the
+column during rollback. An older callback cannot refresh the flag, so repeat
+the schedule check below before showing renewal dates again.
+
+The signed callback reads the current Stripe subscription under the account
+lock. The authenticated billing status endpoint returns `cancelAtPeriodEnd`
+as true for cancellation at the current boundary or false for a confirmed
+ordinary renewal. The account page shows “Ends on” or “Renews on” in the
+customer's local date. A missing schedule, a different cancellation date,
+overlapping subscriptions or a mismatched access deadline leaves the flag
+null and the date neutral. Trial, grace and lapsed states never promise
+renewal. Access continues only through its existing entitlement deadline.
+
+Use the protected, pinned app environment described below. For legacy rows
+run `node pro/scripts/reconcile-overdue.js --renewals` from the root.
+This mode reads each mapped active subscription once and rolls back changes.
+Compare the active count against an independent inventory and investigate
+unknown schedules in Stripe. A mismatch in ownership, status, price mapping
+or period requires separate reconciliation. With explicit approval run
+`node pro/scripts/reconcile-overdue.js --renewals --apply`. Only the
+schedule flag changes. Transactions commit per account and may be retried.
+Repeat the dry run and require zero changes. Exit codes match the overdue
+procedure below. Omitting `--renewals` targets only overdue records.
+
+In an authorized sandbox schedule cancellation in Manage billing. Confirm
+webhook delivery, return to Account and check “Ends on”, the expected date
+and continued library access. Resume in the portal and verify “Renews on”
+with the same deadline. A portal return carries a database time marker.
+For an active plan the account page keeps the schedule neutral across four
+reads, including when an intermediate change arrived before the return.
+Refresh billing status checks again after the polling window. A portal visit
+without changes may also show that prompt. Confirm that a late cancellation
+and resumption both appear after delivery and delayed events cannot reverse
+the provider's latest state. The marker grants no access or billing rights.
+
 ## Reconcile legacy overdue access
 
 Migration 0006 cannot reconstruct an unpaid renewal from an update timestamp.

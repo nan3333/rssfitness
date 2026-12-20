@@ -65,7 +65,11 @@ Each limit can be changed or disabled independently. Age runs from local arrival
 
 Stars and their saved text are exempt from cleanup, even Clear article cache. The target can be exceeded, especially by protected content. Clearing a cache keeps the feed entry and allows full text to be retrieved again if the page remains available. Clean up now previews removal counts before asking for confirmation. Removed articles cannot be recovered by raising a limit. Keep a backup before lowering limits.
 
-IndexedDB schema 2 separates headline metadata, feed content, extracted copies and policy. The upgrade processes one feed at a time in a single version-change transaction. Normal list and cleanup operations use metadata. Expanding an item retrieves its content. Full backup export reconstructs the entire library in memory and retains the existing JSON interchange format. Restore retains the device's cleanup policy. Removed identifiers stay excluded while the feed still lists them. They can be forgotten after 90 days without a sighting when a changed feed no longer includes them.
+IndexedDB schema 3 stores the free library in feeds, content, cache and settings. It adds separate proAuth, proCache, proOutbox and proSync stores. A version 1 upgrade splits each legacy feed in a single version-change transaction. Version 2 keeps its split records and gains the Pro stores. Normal list and cleanup operations use metadata. Expanding an item retrieves its content. Full backup export reconstructs the entire library in memory and retains the existing JSON interchange format. Restore retains the device's cleanup policy. Removed identifiers stay excluded while the feed still lists them. They can be forgotten after 90 days without a sighting when a changed feed no longer includes them.
+
+The 250 MB setting above is a device cleanup target. The separate Pro allowance covers 250,000,000 bytes of private article content per account. Shared public articles, indexes, downloaded pages and external media fall outside that allowance. See [storage and recovery](pro/DEPLOY.md#storage-and-recovery) in the full repository.
+
+When you remove an imported Pro subscription, its original local copy and stars remain. Pause local updates in the removal dialog to stop direct publisher checks. You can resume from the local feed settings.
 
 ## Develop and test
 
@@ -79,6 +83,8 @@ npm test
 ```
 
 Build regenerates **chrome**, **edge**, **firefox**, **safari**, the static site downloads and **release/v<version>** (version from package.json). Each version folder contains four unsigned browser packages, the buildable source ZIP and SHA256SUMS.txt. Edit **src** and **site** instead of generated bundles. Reload the unpacked extension after rebuilding. Local builds do not upload anything.
+
+For the web app and worker use a full checkout and follow [Pro setup](pro/README.md#local-setup). Install both lockfiles. Run `npm --prefix pro test`, `npm run test:web`, `npm --prefix pro run vercel-build` and `npm --prefix pro run test:smoke -- --demo` from the repository root in a clean test environment. The extension source ZIP only contains extension and landing-page sources. Use the [deployment guide](pro/DEPLOY.md) for migrations and service checks.
 
 Tests use isolated profiles in the ignored **test-output** directory and loopback HTTP fixtures. The Firefox test opens a local debugger for the disposable profile and closes it after the run. The extension test copies grant loopback access and Firefox adds test-only assertions to its copy. Native prompt approval still needs a manual check. Back up your library before changing extension identity, especially when moving from the earlier Firefox development ID.
 

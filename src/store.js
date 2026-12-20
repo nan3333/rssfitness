@@ -77,26 +77,34 @@ async function transact(fn, mode = "readwrite") {
   });
 }
 export async function list() {
-  const local = (await transact((s) => s.getAll(), "readonly")).result;
-  const session = await getProSession();
-  if (!session) return local;
-  const accountId = session.accountId;
-  const [remote, links] = await transact((_, tx) => [
-    tx.objectStore("proCache").getAll(
-      IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"], false, false),
-    ),
-    tx.objectStore("proCache").getAll(
-      IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"], false, false),
-    ),
-  ], "readonly");
+  // Read the polling preference and source mapping from the same snapshot.
+  // A concurrent removal must not expose a pre-pause copy to the worker.
+  let remote, links;
+  const local = (await transact((feeds, tx) => {
+    const auth = tx.objectStore("proAuth").get("session");
+    auth.onsuccess = () => {
+      if (!auth.result) return;
+      const { accountId } = auth.result;
+      const cache = tx.objectStore("proCache");
+      remote = cache.getAll(IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"]));
+      links = cache.getAll(IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"]));
+    };
+    return feeds.getAll();
+  }, "readonly")).result;
+  if (!remote) return local;
   // A batch import may stop before the next snapshot. Keep those local
   // feeds visible until their Pro copies are actually available.
   const cached = new Set(remote.result.map((feed) => feed.pro.feedId));
   const linkedUrls = new Set(links.result.filter((row) => cached.has(row.feedId)).map((row) => row.sourceUrl));
+  const localUrls = new Set(local.map(feed => feed.url));
+  const retained = new Set(links.result.filter(row => localUrls.has(row.sourceUrl)).map(row => row.feedId));
   // Older Pro caches only have the API timestamp. Support them offline too.
-  for (const feed of remote.result)
+  for (const feed of remote.result) {
+    // Give the editor a flag, never the retained private address.
+    feed.retainedLocal = retained.has(feed.pro.feedId);
     for (const item of feed.items)
       if (item.date === undefined) item.date = proDate(item);
+  }
   return [...local.filter((feed) => !linkedUrls.has(feed.url)), ...remote.result];
 }
 export function update(keys, fn) {
@@ -237,8 +245,27 @@ export function putProSource(session, sourceUrl, feedId, kind = "public") {
 export function proFeedMap(accountId, sourceUrl) {
   return transact((_, tx) => tx.objectStore("proCache").get([accountId, "source", sourceUrl]), "readonly");
 }
-export function removeProSource(session, sourceUrl) {
-  return proWrite(session, tx => tx.objectStore("proCache").delete([session.accountId, "source", sourceUrl]));
+// In one transaction expose the retained subscription and set its polling
+// preference. Removals observed from another device default to paused.
+function unlink(tx, accountId, row, pause) {
+  tx.objectStore("proCache").delete([accountId, "source", row.sourceUrl]);
+  const feeds = tx.objectStore("feeds");
+  const local = feeds.get(row.sourceUrl);
+  local.onsuccess = () => {
+    if (local.result) feeds.put({ ...local.result, localPaused: pause });
+  };
+}
+export function unlinkProFeed(session, feedId, pause) {
+  return proWrite(session, tx => {
+    const { accountId } = session;
+    const cache = tx.objectStore("proCache");
+    const links = cache.getAll(IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"]));
+    links.onsuccess = () => {
+      for (const row of links.result)
+        if (row.feedId === feedId) unlink(tx, accountId, row, pause);
+    };
+    cache.delete([accountId, "feed", feedId]);
+  });
 }
 export async function getProFeedLimit(accountId) {
   return (await transact((_, tx) => tx.objectStore("proSync").get("limit:" + accountId), "readonly")).result ?? 100;
@@ -265,7 +292,7 @@ function installLibrary(tx, accountId, library, normalized) {
   const links = cache.getAll(IDBKeyRange.bound([accountId, "source", ""], [accountId, "source", "\uffff"]));
   links.onsuccess = () => {
     for (const row of links.result)
-      if (!active.has(row.feedId)) cache.delete([accountId, "source", row.sourceUrl]);
+      if (!active.has(row.feedId)) unlink(tx, accountId, row, true);
     for (const {sourceUrl, pro: {feedId, kind}} of normalized)
       if (kind === "public" && sourceUrl)
         cache.put({ sourceUrl, feedId, kind }, [accountId, "source", sourceUrl]);

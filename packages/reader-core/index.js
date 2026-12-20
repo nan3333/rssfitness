@@ -299,7 +299,8 @@ export function restore(text) {
     }
   }
   return feeds.map(
-    ({ url, title, folder, items, modified, reading, photos, excluded, privateFeed, sidebarIndex }) => ({
+    ({ url, title, folder, items, modified, reading, photos, excluded, privateFeed, localPaused, sidebarIndex }) => ({
+      ...(localPaused === true ? { localPaused } : {}),
       ...(privateFeed === true ? { privateFeed } : {}),
       ...(Number.isSafeInteger(sidebarIndex) && sidebarIndex >= 0 ? {sidebarIndex} : {}),
       excluded: Array.isArray(excluded)

@@ -1,3 +1,9 @@
+// Never truncate URLs into different destinations. Match the reader's
+// enclosure size and thumbnail count even for non-parser callers.
+function fitsUrl(value) {
+  return typeof value === "string" && Buffer.byteLength(value) <= 8192;
+}
+
 // Deduplicate IDs before a multi-row upsert. No rewrites for unchanged stories.
 export async function saveEntries(
   client,
@@ -14,12 +20,14 @@ export async function saveEntries(
     const date = new Date(item.date ?? NaN);
     rows.set(item.id, {
       item_id: item.id,
-      link: item.link || "",
+      link: fitsUrl(item.link) ? item.link : "",
       title: item.title.slice(0, 1000),
       published_at: Number.isFinite(date.getTime()) ? date.toISOString() : null,
       body: (item.body || "").slice(0, 64000),
       markup: (item.markup || "").slice(0, 256000),
-      images: item.images || [],
+      images: Array.isArray(item.images)
+        ? item.images.filter(fitsUrl).slice(0, 30)
+        : [],
     });
   }
   const entries = [...rows.values()];

@@ -99,7 +99,7 @@ function Sidebar({ feeds, scope, go, settings, organize, readOnly }) {
           const label = (hidden ? "Expand " : "Collapse ") + g;
           const items = group.map((f) =>
             entry(
-              (f.pro?.paused ? "Paused · " : f.error || f.pro?.failed ? "⚠ " : f.pro?.syncing ? "⟳ " : "") + f.title,
+              (f.pro?.paused || f.localPaused ? "Paused · " : f.error || f.pro?.failed ? "⚠ " : f.pro?.syncing ? "⟳ " : "") + f.title,
               f.url,
               [f],
               g ? "child" : "",
@@ -310,7 +310,9 @@ export function ReaderApp({ host, account, notice, extras }) {
     setLimit(100);
     const list = find("#list");
     if (list) list.scrollTop = 0;
-    find("h1")?.focus({ preventScroll: true });
+    const focusHeading = () => find("h1")?.focus({ preventScroll: true });
+    if (sidebar) requestAnimationFrame(focusHeading);
+    else focusHeading();
   }
   function filter() {
     if (!readOnly) localStorage.filter = unread ? "" : "unread";
@@ -409,6 +411,14 @@ export function ReaderApp({ host, account, notice, extras }) {
     node?.scrollIntoView({ block: "nearest" });
   }, [selected]);
   useEffect(() => {
+    if (!sidebar) return;
+    const narrow = window.matchMedia("(max-width: 760px)");
+    const reset = () => setSidebar(false);
+    if (!narrow.matches || !feeds || error) reset();
+    narrow.addEventListener("change", reset);
+    return () => narrow.removeEventListener("change", reset);
+  }, [sidebar, feeds, error]);
+  useEffect(() => {
     function keys(e) {
       if (
         e.ctrlKey ||
@@ -420,9 +430,18 @@ export function ReaderApp({ host, account, notice, extras }) {
         )
       )
         return;
-      if (e.key === "Escape" && sidebar) {
-        setSidebar(false);
-        find("#menu").focus();
+      if (sidebar) {
+        if (e.key !== "Tab" && e.key !== "Escape") return;
+        // Leave the drawer at either end of its visible controls. Hidden
+        // folder children must never become the last focus target.
+        const controls = [...root.current.querySelectorAll("#sidebar button")]
+          .filter(button => !button.disabled && button.getClientRects().length);
+        if (e.key === "Escape" || (e.key === "Tab" &&
+            e.target === (e.shiftKey ? controls[0] : controls.at(-1)))) {
+          e.preventDefault();
+          setSidebar(false);
+          find("#menu").focus();
+        }
         return;
       }
       if (prefs.shortcuts === "off" && e.key.length === 1) return;
@@ -508,7 +527,7 @@ export function ReaderApp({ host, account, notice, extras }) {
       ) : (
         <main>
           <Sidebar {...{ feeds, scope, go, settings, organize, readOnly }} />
-          <section aria-label="Articles">
+          <section aria-label="Articles" inert={sidebar}>
             <div className="bar">
               <h1 tabIndex={-1}>{filters ? "Search results" : heading}</h1>
               <span id="count">{count} unread</span>
@@ -535,6 +554,7 @@ export function ReaderApp({ host, account, notice, extras }) {
               </button>}
             </div>
             <div id="warning" role="status">
+              {active?.localPaused && <p>Local feed updates are paused. Choose Edit feed to resume.</p>}
               {filters && <p>{rows.length} {rows.length === 1 ? "match" : "matches"}
                 {filters.term && " for “" + filters.term + "”"}
                 {filters.status !== "any" && " · " + ({read:"Reading history",unread:"Unread",star:"Starred"})[filters.status]}
@@ -549,7 +569,7 @@ export function ReaderApp({ host, account, notice, extras }) {
                 (active ? f === active : scope === "all" || scope === "g:" + f.folder)) && (
                 <p>Some private feed updates didn’t fit. Check private feed storage in Settings. Pro will retry automatically.</p>
               )}
-              {active?.error ? (
+              {active?.error && !active.localPaused ? (
                 <>
                   {active.error}{" "}
                   <button onClick={() => refresh(active)}>
@@ -560,7 +580,7 @@ export function ReaderApp({ host, account, notice, extras }) {
                 !active &&
                 feeds.some(
                   (f) =>
-                    f.error && (scope === "all" || scope === "g:" + f.folder),
+                    !f.localPaused && f.error && (scope === "all" || scope === "g:" + f.folder),
                 ) &&
                 "Some feeds could not refresh. Select a ⚠ feed for details."
               )}

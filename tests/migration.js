@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { chromium, firefox } from "playwright";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const bundle = await build({
   entryPoints: ["src/store.js"],
   bundle: true,
@@ -91,6 +92,18 @@ for (const engine of [chromium, firefox]) {
         info: await db.info(),
       };
     });
+    const schema = await p.evaluate(() => new Promise((resolve,reject) => {
+      const request = indexedDB.open("reader");
+      request.onsuccess = () => {
+        const db = request.result;
+        resolve({version:db.version, stores:[...db.objectStoreNames]});
+        db.close();
+      };
+      request.onerror = () => reject(request.error);
+    }));
+    assert.equal(schema.version,3);
+    assert.deepEqual(schema.stores, ["cache","content","feeds","proAuth","proCache","proOutbox","proSync","settings"]);
+    assert.ok(readFileSync("README.md","utf8").includes("IndexedDB schema " + schema.version));
     assert.ok(report.light);
     assert.equal(report.text.body, "Saved body");
     assert.equal(report.text.full, "Extracted https://one.invalid/");
@@ -103,9 +116,32 @@ for (const engine of [chromium, firefox]) {
     assert.equal(report.cleaned.removed, 1);
     assert.equal(report.info.articles, 3);
     assert.equal(report.info.stars, 2);
+    // Upgrade an already split library in a fresh browser context. Treating
+    // it as version 1 again would overwrite its separately stored body.
+    const v2 = await browser.newPage();
+    await v2.route("https://reader.invalid/**", route => route.fulfill({ contentType:"text/html", body:"<body></body>" }));
+    await v2.goto("https://reader.invalid/");
+    await v2.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open("reader", 2);
+      request.onupgradeneeded = () => {
+        const db = request.result, url = "https://two.invalid/";
+        db.createObjectStore("feeds", {keyPath:"url"}).put({url,items:[{id:"saved",star:true}]});
+        db.createObjectStore("content").put({body:"Preserved"}, [url,"saved"]);
+        db.createObjectStore("settings").put({read:30}, "policy");
+        db.createObjectStore("cache");
+      };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => { request.result.close(); resolve(); };
+    }));
+    await v2.addScriptTag({content:bundle.outputFiles[0].text});
+    const upgraded = await v2.evaluate(async () => {
+      const info = await storeTest.info();
+      return [info.stars, info.policy.read, (await storeTest.content("https://two.invalid/","saved")).body];
+    });
+    assert.deepEqual(upgraded,[1,30,"Preserved"]);
     console.log(
       engine.name(),
-      "v1 migration, lazy bodies, starred protection, cleanup and restore passed",
+      "v1 and v2 upgrades to schema 3, lazy bodies, starred protection, cleanup and restore passed",
     );
   } finally {
     await browser.close();

@@ -6,6 +6,12 @@ Before release, back up the database and matching key versions, rehearse on a cl
 
 Historical public removals followed by re-enrollment on the same membership may be indistinguishable from a continuous subscription in older schemas. Check prior removal records under approved access and scrub any additional affected history before release. Future removals are scrubbed transactionally, including conversions.
 
+## Cursor publication
+
+The extension currently reads full snapshots. The changes API still supports incremental clients. Both web and device writers must lock the same account before allocating any sync sequence and keep the lock through commit. Per-device locks alone allow a later cursor to commit first. Sequence gaps are valid after rollback or another account's insert. Consumers must use the returned cursor instead of deriving a sequence by counting operations.
+
+Run `node pro/scripts/test-sync-locks.js` against the local preloaded PostgreSQL 16 Alpine image with Docker. The network-disabled fixture first reproduces the former missing change and then requires a real lock wait before exposing both device writes in order. It also verifies the prune/save interleavings. The in-process suite checks both HTTP writers and rejects cursors larger than PostgreSQL bigint.
+
 ## Marker cleanup
 
 Tombstones preserve the sequence and UUID for duplicate responses without feed, article or state details. Device revocation clears existing markers. Daily, the authorized maintenance operator should clear markers for web sessions and devices whose access and refresh have both ended. Use the scoped app role in one transaction per verified account with transaction-local tenant context. Confirm the count against staging first. Never discard a live extension's replay marker.

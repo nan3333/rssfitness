@@ -7,7 +7,7 @@ export async function GET(request) {
     const { accountId } = await requireAccount(request, { entitlement: true });
     const url = new URL(request.url);
     const raw = url.searchParams.get("after") || "0";
-    const after = /^\d{1,20}$/.test(raw) ? raw : null;
+    const after = /^\d{1,20}$/.test(raw) && BigInt(raw) <= 9223372036854775807n ? raw : null;
     if (after === null) return json({ error: "INVALID_CURSOR" }, 400);
     const rows = await transaction(
       (client) => client.query(

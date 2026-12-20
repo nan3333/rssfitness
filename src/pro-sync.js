@@ -239,18 +239,17 @@ async function pull(session) {
   return library;
 }
 
-export async function unsubscribe(feed) {
+export async function unsubscribe(feed, pauseLocal = true) {
   if (!feed.pro) return false;
-  const session = await sessionReady(feed.pro.accountId);
-  const endpoint = feed.pro.kind === "private"
-    ? `/api/v1/feeds/private/${feed.pro.feedId}`
-    : `/api/v1/feeds/public/${feed.pro.feedId}`;
-  await request(endpoint, { method: "DELETE", session });
-  const mapping = await db.getProSources(session.accountId);
-  const source = mapping.find((row) => row.feedId === feed.pro.feedId);
-  if (source) await db.removeProSource(session, source.sourceUrl);
-  await syncNow();
-  return true;
+  return withSync(async () => {
+    const session = await sessionReady(feed.pro.accountId);
+    const { kind, feedId } = feed.pro;
+    const result = await request(`/api/v1/feeds/${kind}/${feedId}`, { method: "DELETE", session });
+    if ((kind === "private" ? result.deleted : result.removed) !== true)
+      throw Error("Pro did not confirm removal. Refresh your library.");
+    await db.unlinkProFeed(session, feedId, pauseLocal);
+    return true;
+  });
 }
 
 export function revoke(expected, confirmDiscard) {

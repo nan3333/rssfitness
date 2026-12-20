@@ -59,9 +59,18 @@ export default function SubscriptionGate({ children, plans }) {
           location.replace("/pro");
           return;
         }
-        if (checkout.status === 503 && (await checkout.json()).error === "CHECKOUT_PAUSED") {
-          if (!signal.aborted) setScreen("plans");
-          return;
+        if (checkout.status === 503) {
+          const { error } = await checkout.json();
+          if (signal.aborted) return;
+          if (error === "CHECKOUT_PAUSED") {
+            setScreen("plans");
+            return;
+          }
+          if (error === "CHECKOUT_CAPACITY_REACHED") {
+            setScreen("full");
+            setMessage("We're at capacity for new subscriptions. You can keep using the free extension.");
+            return;
+          }
         }
         if (!checkout.ok) throw new Error();
         const result = await checkout.json();
@@ -85,6 +94,7 @@ export default function SubscriptionGate({ children, plans }) {
   return <main className="shell narrow">
     <p role="status">{message}</p>
     {screen === "overdue" && <a href="/pro/account">Account and billing</a>}
+    {screen === "full" && <a href="/support">Contact support</a>}
     {screen === "retry" && <button onClick={() => location.reload()}>Try again</button>}
     <SwitchAccount />
   </main>;

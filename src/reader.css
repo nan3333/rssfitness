@@ -447,6 +447,16 @@ select {
 dialog p {
   overflow-wrap: anywhere;
 }
+#editor .localPause {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+#editor .localPause input {
+  width: auto;
+  flex: none;
+  margin: 0;
+}
 [hidden] {
   display: none !important;
 }

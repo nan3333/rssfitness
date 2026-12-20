@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { lockState } from "../lib/server/state-locks.js";
 
 const account = randomUUID(), feed = randomUUID();
+const one = randomUUID(), two = randomUUID();
 const statements = [];
 await lockState({
   async query(sql) {
@@ -19,6 +20,12 @@ const migrations = ["migrations/0001_initial", "roles", "migrations/0002_worker_
 const app = `SET ROLE pro_app; SET app.account_id='${account}'; BEGIN;
 ${statements.join("\n")}`;
 const worker = `SET ROLE pro_worker; BEGIN; SELECT prune_public_feed_entries('${feed}');`;
+// No shared feed or device lock here. Only the account row can order these
+// two independent writers before the sequence default is evaluated.
+const publication = `SET ROLE pro_app; SET app.account_id='${account}'; BEGIN;
+${statements[0]}`;
+const append = (device, n) => `INSERT INTO sync_operations(account_id,device_id,operation_id,device_sequence,operation)
+  VALUES('${account}','${device}',gen_random_uuid(),${n},'{}');`;
 
 // Both interleavings must wait for the first writer to commit. A lock
 // timeout or a missing wait fails the rehearsal instead of racing a sleep.
@@ -31,6 +38,8 @@ sql() { psql -XqAt -v ON_ERROR_STOP=1 "$@"; }
 sql <<'SQL'
 ${migrations}
 INSERT INTO accounts(id) VALUES ('${account}');
+INSERT INTO devices(account_id,id,platform) VALUES
+ ('${account}','${one}','firefox'), ('${account}','${two}','web-reader');
 INSERT INTO public_feeds(id,normalized_url) VALUES ('${feed}','https://fixture.invalid');
 INSERT INTO public_feed_memberships(account_id,feed_id) VALUES ('${account}','${feed}');
 INSERT INTO public_entries(feed_id,item_id,first_seen_at) VALUES ('${feed}','protected',now()-interval '61 days');
@@ -50,6 +59,35 @@ mkfifo /tmp/first
 PGAPPNAME=first sql </tmp/first &
 first=$!
 exec 3>/tmp/first
+# Control with the former per-device strategy. A later sequence commits
+# first. An incremental reader misses the earlier publication after commit.
+cat >&3 <<'SQL'
+SET ROLE pro_app; SET app.account_id='${account}'; BEGIN;
+${append(one,1)}
+SQL
+wait_for "SELECT count(*) FROM pg_stat_activity WHERE application_name='first' AND state='idle in transaction' AND query LIKE 'INSERT INTO sync_operations%'"
+sql -c "${append(two,1)}"
+cursor=$(sql -c "SELECT max(account_sequence) FROM sync_operations")
+echo 'COMMIT;' >&3
+wait_for "SELECT count(*) FROM pg_stat_activity WHERE application_name='first' AND state='idle'"
+test "$(sql -c "SELECT count(*) FROM sync_operations")" = 2
+test "$(sql -c "SELECT count(*) FROM sync_operations WHERE account_sequence>$cursor")" = 0
+cat >&3 <<'SQL'
+${publication}
+${append(one,2)}
+SQL
+wait_for "SELECT count(*) FROM pg_stat_activity WHERE application_name='first' AND state='idle in transaction' AND query LIKE 'INSERT INTO sync_operations%'"
+PGAPPNAME=second sql <<'SQL' &
+${publication}
+${append(two,2)}
+COMMIT;
+SQL
+second=$!
+wait_blocked
+test "$(sql -c "SELECT count(*) FROM sync_operations WHERE account_sequence>$cursor")" = 0
+echo 'COMMIT;' >&3
+wait "$second"
+test "$(sql -c "SELECT string_agg(device_id::text,',' ORDER BY account_sequence) FROM sync_operations WHERE account_sequence>$cursor")" = "${one},${two}"
 cat >&3 <<'SQL'
 ${app}
 INSERT INTO public_entry_state(account_id,feed_id,item_id,is_starred)
@@ -83,7 +121,7 @@ wait "$first"
 wait "$second"
 test "$(cat /tmp/observed | tail -n 1)" = 0
 pg_ctl -D /tmp/db -m fast -w stop >/dev/null
-echo "Both writer-first and prune-first lock waits verified"
+echo "Both writer-first and prune-first lock waits verified. Reversed commit control reproduced and two-device cursor ordering verified."
 `;
 const docker = args => spawnSync("docker", args, { encoding: "utf8", windowsHide: true, timeout: 30_000 });
 const endpoint = docker(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]);

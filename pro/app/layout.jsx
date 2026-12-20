@@ -1,4 +1,5 @@
 import { ThemeProvider } from "../../src/reader-theme.jsx";
+import { headers } from "next/headers";
 import "./styles.css";
 import "../../src/reader.css";
 
@@ -8,11 +9,12 @@ export const metadata = {
   description: "A quiet RSS reader for the browser, with an optional Pro library across devices.",
 };
 
-export default function RootLayout({ children }) {
+export default async function RootLayout({ children }) {
+  const nonce = (await headers()).get("x-nonce") || undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: `try {
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try {
           const theme = localStorage.getItem("reader.theme");
           if (theme === "light" || theme === "dark") document.documentElement.style.colorScheme = theme;
         } catch {}` }} />

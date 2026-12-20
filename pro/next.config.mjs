@@ -23,6 +23,14 @@ const nextConfig = {
       ? ["/:path*"]
       : ["/pro/account/:path*", "/pro/connect/:path*", "/pro/sign-out", "/demo", "/api/:path*"];
     return [
+      // These pages are static files. Their scripts load from our own origin.
+      ...["/", "/index.html", "/privacy.html", "/import-opml.html", "/landing/:file*.html"].map(source => ({
+        source,
+        headers: [{
+          key: "Content-Security-Policy-Report-Only",
+          value: "script-src 'self'; script-src-attr 'none'; report-to local-trial",
+        }],
+      })),
       ...noIndex.map((source) => ({
         source,
         headers: [{ key: "X-Robots-Tag", value: "noindex" }],

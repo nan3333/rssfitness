@@ -108,6 +108,8 @@ test("100 feeds, 10000 articles, stable IDs and OPML escaping", async () => {
   assert.deepEqual(outlines(opml(feeds)), feeds);
 });
 test("refresh preserves old records until scheduled cleanup and rejects malicious backups", () => {
+  const retained = { url: base, title: "Kept", folder: "", items: [], modified: 1, localPaused: true };
+  assert.equal(restore(JSON.stringify({ version: 1, feeds: [retained] }))[0].localPaused, true);
   const i = { date: 1, changed: 0, read: true, id: "1" };
   assert.deepEqual(merge([i], []), [i]);
   assert.equal(merge([{ ...i, star: true }], []).length, 1);

@@ -2,7 +2,7 @@
 // event or edit the replay ledger. Emit aggregate counts, no identities.
 import { pathToFileURL } from "node:url";
 import { query, transaction } from "../lib/server/db.js";
-import { synchronizeSubscription } from "../lib/server/billing-state.js";
+import { reconcileRenewal, synchronizeSubscription } from "../lib/server/billing-state.js";
 import { subscriptionState } from "../lib/server/entitlements.js";
 import { stripeClient } from "../lib/server/stripe.js";
 
@@ -54,7 +54,7 @@ async function earliestUnpaid(stripe, customer, subscription, livemode) {
 
 async function snapshot(client, accountId) {
   const result = await client.query(
-    `SELECT s.stripe_subscription_id,s.status,s.tier,s.current_period_end,s.grace_until,
+    `SELECT s.stripe_subscription_id,s.status,s.tier,s.current_period_end,s.grace_until,s.cancel_at_period_end,
             e.status AS access, e.current_period_end AS deadline
        FROM billing_subscriptions s LEFT JOIN entitlements e USING (account_id)
        WHERE s.account_id=$1 ORDER BY s.stripe_subscription_id`,
@@ -64,11 +64,20 @@ async function snapshot(client, accountId) {
 }
 
 export async function reconcileOverdue(stripe, apply = false) {
+  return reconcile(stripe, apply, false);
+}
+
+export async function reconcileRenewals(stripe, apply = false) {
+  return reconcile(stripe, apply, true);
+}
+
+async function reconcile(stripe, apply, renewals) {
   const livemode = /^[rs]k_live_/.test(process.env.STRIPE_SECRET_KEY);
   const mappings = await query(
     "SELECT account_id,stripe_customer_id FROM stripe_customer_account_map",
   );
-  const report = { apply, inspected: 0, overdue: 0, changedAccounts: 0 };
+  const report = { apply, inspected: 0, changedAccounts: 0,
+    ...(renewals ? { active: 0, unknown: 0 } : { overdue: 0 }) };
   const rollback = new Error("DRY_RUN");
   for (const {
     account_id: accountId,
@@ -84,8 +93,8 @@ export async function reconcileOverdue(stripe, apply = false) {
           if (!owner.rowCount) return;
           report.inspected++;
           const { rows } = await client.query(
-            "SELECT stripe_subscription_id FROM billing_subscriptions WHERE account_id=$1 AND status='past_due'",
-            [accountId],
+            "SELECT stripe_subscription_id FROM billing_subscriptions WHERE account_id=$1 AND status=$2",
+            [accountId, renewals ? "active" : "past_due"],
           );
           if (!rows.length) return;
           const before = await snapshot(client, accountId);
@@ -97,6 +106,12 @@ export async function reconcileOverdue(stripe, apply = false) {
               current.livemode !== livemode
             )
               throw incomplete();
+            if (renewals) {
+              const flag = await reconcileRenewal(client, accountId, current);
+              report.active++;
+              if (flag === null) report.unknown++;
+              continue;
+            }
             const state = subscriptionState(current);
             if (
               state.status !== current.status ||
@@ -141,6 +156,8 @@ if (
 ) {
   try {
     const args = process.argv.slice(2);
+    const renewals = args[0] === "--renewals";
+    if (renewals) args.shift();
     if (
       (args.length && (args.length !== 1 || args[0] !== "--apply")) ||
       !process.env.RSS_NEON_PROJECT_ID?.trim() ||
@@ -148,9 +165,10 @@ if (
       !/^[rs]k_(test|live)_/.test(process.env.STRIPE_SECRET_KEY || "")
     )
       throw incomplete();
-    const report = await reconcileOverdue(
+    const report = await reconcile(
       stripeClient(),
       args[0] === "--apply",
+      renewals,
     );
     console.log(report);
     if (!report.apply && report.changedAccounts) process.exitCode = 1;

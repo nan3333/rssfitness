@@ -52,6 +52,28 @@ try {
   }
   assert.equal(home?.status, 200);
   assert.equal(home.headers.get("x-content-type-options"), "nosniff");
+  const reportOnly = "content-security-policy-report-only";
+  assert.match(home.headers.get(reportOnly), /script-src 'self'/);
+  const nonces = new Set();
+  for (const path of ["/pro", "/pro", "/demo", "/support", "/pro/account", "/pro/connect", "/pro/sign-out"]) {
+    const response = await fetch("http://127.0.0.1:" + port + path, {
+      headers: { "x-nonce": "untrusted", "content-security-policy": "script-src 'nonce-untrusted'" },
+      redirect: "manual",
+    });
+    assert.equal(response.status, 200, path);
+    const policy = response.headers.get(reportOnly) || "";
+    const nonce = policy.match(/'nonce-([A-Za-z0-9+/]{32})'/)?.[1];
+    assert.ok(nonce && !nonces.has(nonce), "Missing or reused nonce " + path);
+    nonces.add(nonce);
+    assert.match(policy, /'strict-dynamic'/);
+    assert.doesNotMatch(policy, /unsafe-|report-uri|report-sample/);
+    assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.doesNotMatch(response.headers.get("content-security-policy"), /script-src/);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    const scripts = DomUtils.getElementsByTagName("script", parseDocument(await response.text()));
+    assert.ok(scripts.length > 1 && scripts.every(s => s.attribs.nonce === nonce), "Script nonce mismatch " + path);
+  }
+  console.log("Fresh per-document nonces and separate report-only policy passed.");
   const support = await get("/support");
   assert.equal(support.status, 200);
   const supportPage = await support.text();

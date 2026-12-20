@@ -32,9 +32,18 @@ export async function membership(accountId) {
     (client) =>
       client.query(
         `SELECT e.status,e.current_period_end,c.stripe_customer_id,${tierSql} AS tier,
-          EXISTS (SELECT 1 FROM billing_subscriptions
-                  WHERE account_id=$1 AND status='past_due') AS payment_due
+          b.payment_due, b.cancel_at_period_end, b.billing_updated_at
        FROM accounts a LEFT JOIN entitlements e ON e.account_id=a.id
+       CROSS JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE s.status='past_due') > 0 AS payment_due,
+           CASE WHEN count(*)=1 THEN max(s.updated_at) END AS billing_updated_at,
+           CASE WHEN count(*)=1 THEN bool_or(s.cancel_at_period_end) FILTER (
+             WHERE s.status='active' AND e.status='active'
+               AND s.access_until=e.current_period_end AND s.access_until>now()
+           ) END AS cancel_at_period_end
+         FROM billing_subscriptions s
+         WHERE s.account_id=a.id AND s.status NOT IN ('canceled','incomplete_expired')
+       ) b
        LEFT JOIN billing_customers c ON c.account_id=a.id WHERE a.id=$1`,
         [accountId],
       ),

@@ -229,7 +229,33 @@ for (const engine of [chromium, firefox]) {
       }, discard);
       assert.deepEqual(result, {revoked:1, acknowledged:discard ? 1 : 0, committed:4});
     }
-    console.log(engine.name(), "session rotation, atomic edits, acknowledgment, conflict, replay and sign-out passed");
+    // A web removal must also pause direct polling of a linked free copy.
+    const retained = await a.evaluate(async () => {
+      const session = {accountId:"retained", deviceId:"d", accessToken:"t", accessExpiresAt:Date.now()+300000};
+      const url = "https://news.invalid/retained";
+      const feedId = crypto.randomUUID();
+      const library = {
+        accountId:session.accountId, folders:[],
+        feeds:[{source_url:url,feed_id:feedId,kind:"public",items:[]}],
+      };
+      await db.saveProSession(session);
+      await db.subscribe([{url,title:"My copy",folder:""}]);
+      await db.replaceProLibrary(session, library);
+      const linked = (await db.list()).find(feed => feed.pro?.feedId === feedId);
+      window.fetch = async () => Response.json({});
+      let refused = false;
+      try { await pro.unsubscribe(linked); } catch { refused = true; }
+      const stillLinked = (await db.list()).some(feed => feed.pro?.feedId === feedId && feed.retainedLocal);
+      await db.replaceProLibrary(session, {...library, feeds:[]});
+      const paused = (await db.list()).find(feed => feed.url===url).localPaused;
+      await db.replaceProLibrary(session, library);
+      window.fetch = async () => Response.json({removed:true});
+      await pro.unsubscribe(linked, false);
+      const resumed = (await db.list()).find(feed => feed.url===url).localPaused === false;
+      return {refused,stillLinked,paused,resumed};
+    });
+    assert.deepEqual(retained, {refused:true, stillLinked:true, paused:true, resumed:true});
+    console.log(engine.name(), "session rotation, atomic edits, acknowledgment, conflict, replay, sign-out and local pause passed");
   } finally {
     await browser.close();
   }

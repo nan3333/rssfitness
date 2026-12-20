@@ -1,12 +1,12 @@
 {
   "name": "rssfitness",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "RSS fitness local RSS and Atom reader",
   "scripts": {
     "test:edge": "node tests/browser.js --edge",
     "test:upgrade": "node tests/upgrade.js",
     "lint:firefox": "npx --yes --package=web-ext@10.10.0 web-ext lint --source-dir firefox --warnings-as-errors",
-    "test": "npm run build && node tests/packages.js && node --test tests/core.test.js tests/sidebar.test.js && node tests/migration.js && node tests/browser.js && node tests/pro-import.js && node tests/pro-sync.js && node tests/firefox.js && node tests/site.js",
+    "test": "npm run build && node tests/packages.js && node --test tests/core.test.js tests/sidebar.test.js && node tests/migration.js && node tests/browser.js && node tests/reader-access.js && node tests/pro-import.js && node tests/pro-sync.js && node tests/firefox.js && node tests/site.js",
     "test:web": "node tests/consent.js && node tests/pro-checkout.js && node tests/pro-account.js && node tests/pro-reader.js && node tests/pro-reader-library.js",
     "build": "node build.js",
     "build:staging": "node build.js --staging",

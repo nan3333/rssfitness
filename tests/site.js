@@ -84,6 +84,15 @@ for (const engine of [chromium, firefox]) {
         await page.locator(".pending").allTextContents(),
         Array(4).fill("Pending"),
       );
+      for (const card of await page.locator(".store").all()) {
+        const visible = (await card.textContent()).replace("↗", "").trim().replace(/\s+/g, " ");
+        assert.equal(await card.getByText("↗", { exact: true }).getAttribute("aria-hidden"), "true");
+        assert.ok(await page.getByRole("link", { name: visible, exact: true }).and(card).isVisible(), visible);
+      }
+      await page.evaluate(fs.readFileSync("node_modules/axe-core/axe.min.js", "utf8"));
+      assert.deepEqual(await page.evaluate(async () =>
+        (await window.axe.run(document.querySelector(".stores"), { runOnly: ["label-content-name-mismatch"] }))
+          .violations.map(rule => rule.id)), []);
       assert.deepEqual(
         await page
           .locator(".store")

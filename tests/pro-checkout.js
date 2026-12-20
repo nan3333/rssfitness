@@ -37,6 +37,7 @@ try {
   for (const [status, plan, expected, query] of [
     ["inactive", "monthly", ["monthly"]],
     ["paused", "monthly", ["monthly"]],
+    ["full", "yearly", ["yearly"]],
     ["inactive", "yearly", ["yearly"]],
     ["inactive", "plus-monthly", ["plus-monthly"]],
     ["inactive", "plus-yearly", ["plus-yearly"]],
@@ -66,10 +67,11 @@ try {
             if (current === "inactive") setTimeout(() => { confirmed = true; }, 500);
             return route.fulfill({ json: { status: current } });
           }
-          return route.fulfill({ json: { status: status === "paused" ? "inactive" : status } });
+          return route.fulfill({ json: { status: ["paused","full"].includes(status) ? "inactive" : status } });
         case "/api/v1/billing/checkout":
           requests.push(request.postDataJSON().plan);
           if (status === "paused") return route.fulfill({ status: 503, json: { error: "CHECKOUT_PAUSED" } });
+          if (status === "full") return route.fulfill({ status: 503, json: { error: "CHECKOUT_CAPACITY_REACHED" } });
           return route.fulfill({ json: { url: "#checkout" } });
         default:
           return route.abort();
@@ -78,7 +80,11 @@ try {
     await page.goto("https://preview.test/pro?" + (query || "plan=" + plan));
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
-    if (expected.length && status !== "paused") {
+    if (status === "full") {
+      await page.getByText(/at capacity for new subscriptions/).waitFor();
+      assert.equal(await page.getByRole("link",{name:"Contact support"}).getAttribute("href"),"/support");
+      assert.equal(new URL(page.url()).pathname, "/pro");
+    } else if (expected.length && status !== "paused") {
       await page.waitForURL("https://preview.test/pro#checkout");
     } else {
       await page.getByText(status === "overdue" ? "Account and billing" :

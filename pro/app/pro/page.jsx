@@ -1,4 +1,5 @@
 import Script from "next/script";
+import { headers } from "next/headers";
 import { plans as billingPlans, tiers } from "../../lib/plans.js";
 import { checkoutEnabled } from "../../lib/server/sales.js";
 import { refreshMinutes } from "../../worker/schedule.js";
@@ -59,6 +60,7 @@ const configured = Boolean(
 );
 
 export default async function ProPage() {
+  const nonce = (await headers()).get("x-nonce");
   const minutes = refreshMinutes();
   const interval = minutes === 60 ? "once an hour" : "every " + minutes + " minutes";
   const session = configured ? await auth() : null;
@@ -109,10 +111,10 @@ export default async function ProPage() {
         <sample-inbox></sample-inbox>
       </section>
       <p className="tip">Open a headline or star a story here. Explore images, audio and video in the read-only demo.</p>
-      <Script src="/demo.js" />
+      <Script nonce={nonce} src="/demo.js" />
   </>;
   const landing = <div className="landing proLanding">
-    <script type="application/ld+json" dangerouslySetInnerHTML={{
+    <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{
       __html: JSON.stringify(webReader).replace(/</g, "\\u003c"),
     }} />
     <header>

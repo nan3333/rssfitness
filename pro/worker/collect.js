@@ -48,7 +48,7 @@ export async function claimPrivateJobs(client, target) {
      WHERE available_at <= now() AND (lease_until IS NULL OR lease_until < now())
        AND public.can_collect_private(account_id,feed_id)
        ${target ? "AND account_id=$2 AND feed_id=ANY($3::uuid[])" : ""}
-     ORDER BY available_at LIMIT $1 FOR UPDATE SKIP LOCKED`,
+     ORDER BY available_at,account_id,feed_id LIMIT $1 FOR UPDATE SKIP LOCKED`,
     target ? [4, target.accountId, target.ids] : [shared ? 128 : 4],
   );
   const jobs = [];
@@ -68,14 +68,14 @@ export async function claimPrivateJobs(client, target) {
   return jobs;
 }
 
-async function claimJobs(client, target) {
+export async function claimJobs(client, target) {
   const publicJobs = await client.query(
-    `SELECT f.id FROM public_feed_jobs j JOIN public_feeds f ON f.id = j.feed_id
-     JOIN public_feed_active_counts c ON c.feed_id = f.id AND c.active_count > 0
+    `SELECT j.feed_id AS id FROM public_feed_jobs j
+     JOIN public_feed_active_counts c ON c.feed_id = j.feed_id AND c.active_count > 0
      WHERE j.available_at <= now() AND (j.lease_until IS NULL OR j.lease_until < now())
        AND public.can_collect_public(j.feed_id)
        ${target ? "AND j.feed_id=ANY($1::uuid[])" : ""}
-     ORDER BY j.available_at FOR UPDATE OF j SKIP LOCKED LIMIT 4`,
+     ORDER BY j.available_at,j.feed_id FOR UPDATE OF j SKIP LOCKED LIMIT 4`,
     target ? [target.ids] : [],
   );
   for (const row of publicJobs.rows)

@@ -2,9 +2,9 @@
 
 ## Production readiness
 
-**December 18, 2026 · Staging verified · Paid launch on hold**
+**19 December 2026 · Staging candidate 0.5.2 through 0013 · Paid launch on hold**
 
-See the [0.5.1 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
+See the [0.5.2 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 
@@ -54,14 +54,18 @@ For agent access, use a project-scoped [Neon read-only OAuth grant](https://gith
 
 The web project `rssfitness` uses a protected Vercel Preview. The separate `rssfitness-staging-jobs` project uses its own production slot for Vercel Cron with sandbox credentials only. Never attach the application repository directly to the jobs project. The source allowlist in `scripts/staging-files.js` limits its routes to the signed Stripe callback and authenticated collector. Its five-minute cron checks for eligible feeds. The refresh interval remains 60 minutes. The jobs deployment needs STAGING_JOBS=1, CRON_SECRET, DATABASE_URL_WORKER, DATABASE_URL, FEED_KEYRING, a restricted Stripe test key, test prices and its own webhook secret. The web preview needs DATABASE_URL, FEED_KEYRING, test Clerk and Stripe configuration, and PUBLIC_APP_URL. The app and jobs service must share the same test database, test prices and preview keyring. Never reuse the Stripe CLI listener secret. Use separate Stripe accounts or sandboxes for staging and production.
 
-### Candidate cutover through 0011
+<a id="candidate-cutover-through-0011"></a>
 
-Pause checkout, API writes and reads of private data, webhook processing, immediate dispatch and scheduled collection together. Drain old work, record an approved inventory and verify a protected recovery point. Preserve unprocessed provider deliveries. Apply migrations in order through 0011 with the pinned owner. They add sync tombstones and pruning locks (0007), private enrollment keys (0008), checkout attempts (0009), erasure protections (0010) and feed selection (0011). Repeating the migration runner must make no changes.
+### Candidate cutover through 0013
+
+Pause checkout, API writes and reads of private data, webhook processing, immediate dispatch and scheduled collection together. Drain old work, record an approved inventory and verify a protected recovery point. Preserve unprocessed provider deliveries. Apply migrations in order through 0013 with the pinned owner. They add sync tombstones and pruning locks (0007), private enrollment keys (0008), checkout attempts (0009), erasure protections (0010), feed selection (0011), due queue indexes and collection capacity (0012), and nullable cancellation status (0013). Repeating the migration runner must make no changes.
 
 1. Check [sync cleanup](../docs/runbooks/sync-cleanup.md) and run [private maintenance](../docs/runbooks/private-maintenance.md) before opening the app. Rotate exposed sources and complete cleanup for each environment.
 2. Follow [billing reconciliation](../docs/runbooks/billing-reconciliation.md). Confirm the first unpaid renewal for every overdue account. Replaying a processed event is deduplicated. Resolve old open sessions, duplicate subscriptions and unknown prices before allowing checkout or erasure.
 3. Start matching app and worker versions under restricted access. Resume signed callbacks and reconcile transitions during downtime. Test entitlement boundaries, downgrade selection, paused feeds and restoration of Plus. Validate [collection health](../docs/runbooks/collection-health.md) and rehearse [erasure and restore](../docs/runbooks/account-erasure.md) before public access. Assign daily inactivity review and verify the 30-day backup limit.
 4. On failure keep traffic and jobs paused. Prefer a reviewed forward correction. An old app can reintroduce unsafe behavior. A database restore loses later writes, requires replay of billing changes and must honor deletion records before reopening. Never restore an unsanitized backup to an exposed service.
+
+Before opening checkout set an explicit COLLECTION_ACCOUNT_LIMIT. At the hourly interval the initial live ceiling is one or two accounts. Shorter intervals can lower it. Missing or unsupported values stop new live reservations. Existing accounts and retries retain access. Test keys skip this check unless configured. Review [capacity measurements](../docs/runbooks/collection-capacity.md) before choosing a limit. After migration, use the [renewal reconciliation procedure](../docs/runbooks/billing-reconciliation.md) before relying on renewal labels for older subscriptions.
 
 New failed renewals have at most 168 hours of grace from Stripe’s item period start. Retries and later unpaid periods cannot extend it. Earlier cancellation or an earlier period end takes priority. A paid recovery clears the deadline. The raw subscription period stays in billing_subscriptions. The effective end controls the reader, sync, Plus limits and collector. A past-due account with expired access is directed to its existing billing portal, preventing an additional checkout while Stripe can retry.
 
@@ -109,6 +113,16 @@ Vercel Cron calls `/api/cron/collect` each minute in production. Set a random `C
 `FEED_REFRESH_MINUTES` defaults to 60 and accepts integers from 15 through 1440. At 15 minutes each active source is eligible for 96 scheduled checks per day instead of 24. Public sources are shared, private sources count per account. Unchanged feeds may return 304. Failures back off. Each cron run starts at most ten batches of four public and four private jobs, subject to a 45-second budget for starting batches. This caps each pool at 40 starts per minute even under ideal conditions. Monitor overdue jobs, failures, function duration, database size and provider budgets. Lower intervals only with measured headroom. See [cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing).
 
 ## Release checklist
+
+### Script policy trial
+
+The app keeps the enforced frame, base and object restrictions. The additional script policy is report-only. Dynamic pages use an independently generated nonce for every document, including Next, Clerk and theme scripts. These pages require dynamic rendering and cannot share cached HTML. Static landing files use same-origin scripts. Keep private documents out of shared caches.
+
+Run the production build and `npm --prefix pro run test:smoke -- --demo` in an isolated checkout with both lockfiles installed. The test checks nonce reuse and header substitution, renders both readers, checks media, and inserts one harmless untrusted script into loopback HTML to confirm violation detection without blocking execution. The test records only directive and disposition. The reporting group has no network endpoint. Browser reports can contain private URLs and must stay local.
+
+Before considering enforcement, use disposable staging profiles to exercise actual sign-in, account switching, protected redirects, portal return, checkout, external media and browser navigation. Inspect local securitypolicyviolation events. Record only aggregate directive counts and disposition. Do not upload reports, page addresses, script samples, tokens or nonces. Revisit the policy if any legitimate script is flagged. A violation-free synthetic trial alone does not authorize enforcement.
+
+### Deployment checks
 
 - Run `node tests/check-secrets.js --history`, both production npm audits, root `npm test`, `npm --prefix pro test`, `npm --prefix pro run vercel-build` and `npm --prefix pro run test:smoke`. The smoke test disables Clerk and only checks public pages and rejected anonymous requests. Pattern scans cannot prove that a repository contains no credentials. Enable GitHub push protection and review the staged diff.
 - Have an independent reviewer exercise two separate accounts, device approval, session revocation, offline sync and replay, account switching, private feed encryption and deletion, feed ordering and large libraries against staging. Confirm a real scheduled run and playback of an authorized test podcast. Check that old token-bearing URLs are rotated and removed from shared data before importing any existing database.

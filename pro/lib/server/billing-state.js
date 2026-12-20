@@ -23,6 +23,32 @@ function verifiedState(current) {
   return state;
 }
 
+function cancellationAtBoundary(current, period) {
+  if (current.status !== "active" || !period) return null;
+  if (current.cancel_at != null)
+    return current.cancel_at === Date.parse(period) / 1000 ? true : null;
+  if (current.cancel_at_period_end === true) return true;
+  if (current.cancel_at_period_end !== false || current.pause_collection || current.schedule)
+    return null;
+  return false;
+}
+
+// A schedule backfill may only annotate an already matching active period.
+// Changes of plan, term or status must use full billing reconciliation.
+export async function reconcileRenewal(client, accountId, current) {
+  const { status, period, tier } = verifiedState(current);
+  if (status !== "active") throw new Error("RENEWAL_STATE_MISMATCH");
+  const flag = cancellationAtBoundary(current, period);
+  const updated = await client.query(
+    `UPDATE billing_subscriptions SET cancel_at_period_end=$5
+      WHERE account_id=$1 AND stripe_subscription_id=$2 AND status='active'
+        AND current_period_end=$3 AND tier=$4`,
+    [accountId, current.id, period, tier, flag],
+  );
+  if (updated.rowCount !== 1) throw new Error("RENEWAL_STATE_MISMATCH");
+  return flag;
+}
+
 // Call under the account lock after retrieving the authoritative subscription.
 // The one-off reconciliation can shorten grace with earlier invoice evidence.
 export async function synchronizeSubscription(
@@ -55,15 +81,16 @@ export async function synchronizeSubscription(
         ).toISOString()
       : renewalDeadline;
   const updated = await client.query(
-    `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end, tier, grace_until)
-   VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO billing_subscriptions (stripe_subscription_id, account_id, status, current_period_end, tier, grace_until, cancel_at_period_end)
+   VALUES ($1, $2, $3, $4, $5, $6, $7)
    ON CONFLICT (stripe_subscription_id) DO UPDATE SET
      grace_until = CASE WHEN billing_subscriptions.status='past_due' AND EXCLUDED.status='past_due'
        THEN least(billing_subscriptions.grace_until, EXCLUDED.grace_until)
        ELSE EXCLUDED.grace_until END,
+     cancel_at_period_end = EXCLUDED.cancel_at_period_end,
      tier = EXCLUDED.tier, status = EXCLUDED.status, current_period_end = EXCLUDED.current_period_end, updated_at = now()
    WHERE billing_subscriptions.account_id = EXCLUDED.account_id`,
-    [subscriptionId, accountId, status, period, tier, graceUntil],
+    [subscriptionId, accountId, status, period, tier, graceUntil, cancellationAtBoundary(current, period)],
   );
   if (!updated.rowCount)
     throw new Error("BILLING_SUBSCRIPTION_OWNERSHIP_CONFLICT");

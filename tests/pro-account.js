@@ -24,10 +24,12 @@ const bundle = await build({
   plugins: [{
     name: "fixture",
     setup(builder) {
+      builder.onResolve({filter: /^next\/headers$/}, () => ({path:"widgets", namespace:"fixture"}));
       builder.onResolve({filter: /^next\/script$|^@clerk\/nextjs\/server$|\.css$|(?:reader-theme|auth-controls|extension-connect|library-client|pro-session)\.jsx$/},
         () => ({path:"widgets", namespace:"fixture"}));
       builder.onLoad({filter: /.*/, namespace:"fixture"}, () => ({contents: `
         export const auth = async () => ({isAuthenticated:true, userId:"user"});
+        export const headers = async () => new Headers({"x-nonce":"fixture"});
         export const PlanChoices = () => "Checkout available";
         export const ThemeSelect = () => null, ThemeToggle = ThemeSelect,
           ProSignIn = ThemeSelect, SwitchAccount = ThemeSelect, ExtensionConnect = ThemeSelect;
@@ -45,6 +47,7 @@ try {
   const posts = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));
   let accountId = "first";
+  let cancellation = null, visits = 0, statusReads = 0, updated = 0, changeAt = 0;
   let feeds = Array.from({length: 101}, (_, i) => ({
     id: i === 100 ? "private" : "public-" + i,
     name: i === 100 ? "Private newsletter" : "News " + i,
@@ -60,7 +63,22 @@ try {
       case "/icon.png":
         return route.fulfill({status:204});
       case "/api/v1/billing/status":
-        return route.fulfill({json:{status:"active", tier:"pro", hasCustomer:true}});
+        statusReads++;
+        if (changeAt && Date.now() >= changeAt) {
+          updated = changeAt;
+          cancellation = visits === 1;
+          changeAt = 0;
+        }
+        return route.fulfill({json:{status:"active", tier:"pro", hasCustomer:true,
+          billingUpdatedAt:new Date(updated).toISOString(),
+          cancelAtPeriodEnd:cancellation, currentPeriodEnd:"2031-03-12T15:00:00.000Z"}});
+      case "/api/v1/billing/portal":
+        assert.equal(req.method(), "POST");
+        return route.fulfill({json:{url:"https://fixture.test/portal"}});
+      case "/portal":
+        visits++;
+        return route.fulfill({contentType:"text/html",
+          body:`<a href="/pro/account?billing=return&since=${Date.now()}">Return to account</a>`});
       case "/api/v1/account/feeds":
         if (req.method() === "POST") {
           const body = req.postDataJSON();
@@ -105,6 +123,52 @@ try {
   assert.equal(await first.isChecked(), false);
   assert.equal(await last.isChecked(), true);
   assert(await page.getByRole("button", {name:"Manage billing"}).isEnabled());
+  await page.getByText(/Current period ends .+Check Manage billing/).waitFor();
+  assert.equal(await page.getByText(/Ends on|Renews on/).count(), 0);
+  const date = await page.evaluate(() => new Date("2031-03-12T15:00:00.000Z").toLocaleDateString());
+  cancellation = false;
+  updated = Date.now() - 60_000;
+  await page.reload();
+  await page.getByText("Renews on " + date + ".", {exact:true}).waitFor();
+  for (const label of ["Ends on", "Renews on"]) {
+    await page.getByRole("button", {name:"Manage billing"}).click();
+    const baseline = statusReads;
+    changeAt = Date.now() + 1500;
+    await page.getByRole("link", {name:"Return to account"}).click();
+    await page.getByText("Checking for billing changes…").waitFor();
+    assert.equal(await page.getByText(/Ends on|Renews on/).count(), 0);
+    await page.getByText(label + " " + date + ".", {exact:true}).waitFor({timeout:8000});
+    assert.equal(statusReads - baseline, 4);
+    await page.getByRole("link", {name:"Open your library"}).waitFor();
+    assert.equal(await page.getByText(/Ends on|Renews on/).count(), 1);
+  }
+  assert.equal(visits, 2);
+  const staleReads = statusReads;
+  await page.goto("https://fixture.test/pro/account?billing=return&since=" + Date.now());
+  const refresh = page.getByRole("button", {name:"Refresh billing status"});
+  await refresh.waitFor({ timeout: 8000 });
+  assert.equal(statusReads - staleReads, 4);
+  assert.equal(await page.getByText(/Ends on|Renews on/).count(), 0);
+  await page.getByText("No billing change confirmed yet.").waitFor();
+  updated = Date.now();
+  cancellation = true;
+  await refresh.click();
+  await page.getByText("Ends on " + date + ".", {exact:true}).waitFor();
+  assert.equal(statusReads - staleReads, 5);
+  assert.equal(new URL(page.url()).search, "");
+
+  // One callback may already be stored, with a later change still in flight.
+  await page.goto("https://fixture.test/pro/account?billing=return&since=" + (updated - 1000));
+  await page.getByText("Checking for billing changes…").waitFor();
+  assert.equal(await page.getByText(/Ends on|Renews on/).count(), 0);
+  changeAt = Date.now() + 1500;
+  await page.getByText("Renews on " + date + ".", {exact:true}).waitFor({timeout:8000});
+  assert.equal(statusReads - staleReads, 9);
+  assert.equal(new URL(page.url()).search, "");
+  // If the schedule remains stable, display the pre-return callback.
+  await page.goto("https://fixture.test/pro/account?billing=return&since=" + (updated - 1000));
+  await page.getByText("Renews on " + date + ".", {exact:true}).waitFor({timeout:8000});
+  assert.equal(statusReads - staleReads, 13);
 
   accountId = "second";
   await first.check();
@@ -130,7 +194,7 @@ try {
     "six months of inactivity", "up to 30 days after deletion",
   ]) assert(terms.includes(text), text);
   assert.deepEqual(errors, []);
-  console.log("Downgrade selection, account change, paused pricing and private support passed");
+  console.log("Downgrade selection, cancellation and resumption, account change, paused pricing and private support passed");
 } finally {
   await browser.close();
 }

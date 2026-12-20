@@ -2,6 +2,8 @@ import { checkoutBranding } from "../branding.js";
 import { transaction } from "./db.js";
 import { HttpError } from "./http.js";
 import { appUrl } from "./stripe.js";
+import { refreshMinutes } from "../../worker/schedule.js";
+import { tiers } from "../plans.js";
 
 const conflict = () => new HttpError(409, "CHECK_BILLING_STATUS");
 const unavailable = () => new HttpError(503, "CHECKOUT_UNAVAILABLE");
@@ -106,6 +108,46 @@ async function resolveAttempt(client, stripe, attempt, priceId) {
   return null;
 }
 
+// Budget each account as disjoint public Plus feeds, reserving half of the
+// theoretical one-minute cron throughput for deadlines, failures and jitter.
+export function collectionLimit(env = process.env) {
+  const raw = env.COLLECTION_ACCOUNT_LIMIT;
+  if (raw === undefined && /^[rs]k_test_/.test(env.STRIPE_SECRET_KEY || ""))
+    return null;
+  if (!/^[12]$/.test(raw || "")) return 0;
+  const capacity = 20 * refreshMinutes(env.FEED_REFRESH_MINUTES ?? "60");
+  return Number(raw) * tiers.plus.feedLimit <= capacity ? Number(raw) : 0;
+}
+
+export async function reserveCollectionSeat(client, accountId) {
+  const limit = collectionLimit();
+  if (limit === null) return;
+  // The account lock protects retries. Never expire a provider session or
+  // drop its reservation just because the operator lowered the ceiling.
+  if (
+    (
+      await client.query(
+        "SELECT 1 FROM billing_checkout_attempts WHERE account_id=$1",
+        [accountId],
+      )
+    ).rowCount
+  )
+    return;
+  // Separate statements ensure a new READ COMMITTED snapshot after waiting.
+  // Release with the reservation commit before any outbound provider call.
+  if (limit) {
+    await client.query("SELECT pg_advisory_xact_lock(19276525)");
+    const {
+      rows: [state],
+    } = await client.query(
+      "SELECT public.collection_seat_available($1) AS available",
+      [limit],
+    );
+    if (state.available) return;
+  }
+  throw new HttpError(503, "CHECKOUT_CAPACITY_REACHED");
+}
+
 export async function checkoutUrl(stripe, accountId, customerId, priceId) {
   // Commit a reservation *before* any provider request. Keep the second
   // transaction bounded and serialized with other checkout and webhook work.
@@ -113,6 +155,7 @@ export async function checkoutUrl(stripe, accountId, customerId, priceId) {
     await transaction(
       async (client) => {
         await lockEligibleAccount(client, accountId, customerId);
+        await reserveCollectionSeat(client, accountId);
         await client.query(
           `INSERT INTO billing_checkout_attempts(account_id,customer_id,price_id)
          VALUES($1,$2,$3) ON CONFLICT (account_id) DO NOTHING`,

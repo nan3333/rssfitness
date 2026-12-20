@@ -307,6 +307,7 @@ if (!staging) pack("source", [
   "src/retention.js",
   "src/store.js",
   "tests/browser.js",
+  "tests/reader-access.js",
   "tests/pro-import.js",
   "tests/pro-sync.js",
   "tests/core.test.js",

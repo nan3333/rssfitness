@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { feedKeyring } from "../lib/server/private-secrets.js";
 import { configuredPrices } from "../lib/server/entitlements.js";
 import { refreshMinutes } from "../worker/schedule.js";
+import { collectionLimit } from "../lib/server/checkout.js";
 import { plans } from "../lib/plans.js";
 
 // Inspect only the current service's configuration. Do not pool the two
@@ -97,6 +98,9 @@ export function deploymentIssues(env, target) {
   }
   try {
     refreshMinutes(env.FEED_REFRESH_MINUTES ?? "60");
+    if (((live && env.LIVE_CHECKOUT === "enabled") || env.COLLECTION_ACCOUNT_LIMIT !== undefined)
+        && !collectionLimit(env))
+      issues.push("Set COLLECTION_ACCOUNT_LIMIT within the collection budget");
   } catch {
     issues.push("Invalid refresh interval");
   }
