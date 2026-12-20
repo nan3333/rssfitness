@@ -122,6 +122,8 @@ Vercel Cron calls `/api/cron/collect` each minute in production. Set a random `C
 
 ### Script policy trial
 
+The hosted renderer can lose both standard policy request headers even when local builds pass. The proxy replaces `x-rss-script-policy` on every dynamic document with the same generated policy. A Turbopack loader adapts only Next’s nonce source selection at build time and keeps the framework nonce parser. It does not modify installed files. Review this adapter at every Next upgrade and remove it when standard forwarding works on staging. Check the raw HTML for all framework and inline script nonces in addition to exercising both browsers. Never copy an incoming client nonce into a response or add nonces to arbitrary rendered HTML.
+
 The app keeps the enforced frame, base and object restrictions. The additional script policy is report-only. Dynamic pages use an independently generated nonce for every document, including Next, Clerk and theme scripts. These pages require dynamic rendering and cannot share cached HTML. Static landing files use same-origin scripts. Keep private documents out of shared caches.
 
 Run the production build and `npm --prefix pro run test:smoke -- --demo` in an isolated checkout with both lockfiles installed. The test checks nonce reuse and header substitution, renders both readers, checks media, and inserts one harmless untrusted script into loopback HTML to confirm violation detection without blocking execution. The test records only directive and disposition. The reporting group has no network endpoint. Browser reports can contain private URLs and must stay local.

@@ -56,6 +56,12 @@ const nextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["pg"],
   outputFileTracingRoot: root,
+  turbopack: {
+    root,
+    rules: {
+      "get-script-nonce-from-header.js": { loaders: ["./scripts/nonce-loader.cjs"] },
+    },
+  },
   experimental: {
     externalDir: true,
     useLightningcss: true,

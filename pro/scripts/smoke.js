@@ -59,6 +59,7 @@ try {
     const response = await fetch("http://127.0.0.1:" + port + path, {
       headers: nonces.size === 0 ? {} : {
         "x-nonce": "untrusted",
+        "x-rss-script-policy": "script-src 'nonce-untrusted'",
         "content-security-policy": "script-src 'nonce-untrusted'",
         [reportOnly]: "script-src 'nonce-untrusted'",
       },
