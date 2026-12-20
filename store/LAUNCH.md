@@ -1,6 +1,6 @@
-# RSS fitness 0.5.4 launch decision
+# RSS fitness 0.5.5 launch decision
 
-**December 18, 2026 · Hold paid launch and store submission.** Local release candidates target https://rss.fitness. At the public check, /pro returned 404, /privacy.html described the free extension only, and the public issue tracker responded successfully. The [0.5.2 staging run](https://github.com/nan3333/rssfitness/actions/runs/50557427326) covered commit 2b3c498 and the database was migrated through 0013. The [0.5.3 staging run](https://github.com/nan3333/rssfitness/actions/runs/50560882866) aligned the billing return and device approval origins. Repeat the hosted checks on 0.5.4.
+**December 18, 2026 · Hold paid launch and store submission.** Local release candidates target https://rss.fitness. At the public check, /pro returned 404, /privacy.html described the free extension only, and the public issue tracker responded successfully. The [0.5.2 staging run](https://github.com/nan3333/rssfitness/actions/runs/50557427326) covered commit 2b3c498 and the database was migrated through 0013. The [0.5.3 staging run](https://github.com/nan3333/rssfitness/actions/runs/50560882866) aligned the billing return and device approval origins. Repeat the hosted checks on 0.5.5.
 
 ## Evidence already available
 

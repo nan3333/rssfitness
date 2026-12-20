@@ -109,9 +109,11 @@ export async function list() {
 }
 export function update(keys, fn) {
   return getProSession().then((session) => transact((s, tx) => {
+    const edited = [];
     for (const key of keys) {
       const match = /^pro:(public|private):([0-9a-f-]{36})$/i.exec(key);
       if (match && session) {
+        edited.push(match[2]);
         const cache = tx.objectStore("proCache");
         const cacheKey = [session.accountId, "feed", match[2]];
         const r = cache.get(cacheKey);
@@ -126,6 +128,16 @@ export function update(keys, fn) {
           if (feed) s.put(split(tx, feed));
         };
       }
+    }
+    if (edited.length) {
+      const sync = tx.objectStore("proSync");
+      const key = "manifest:" + session.accountId;
+      const saved = sync.get(key);
+      saved.onsuccess = () => {
+        if (!saved.result?.metadata) return;
+        for (const id of edited) delete saved.result.metadata[id];
+        sync.put(saved.result, key);
+      };
     }
   }));
 }
@@ -270,21 +282,50 @@ export function unlinkProFeed(session, feedId, pause) {
 export async function getProFeedLimit(accountId) {
   return (await transact((_, tx) => tx.objectStore("proSync").get("limit:" + accountId), "readonly")).result ?? 100;
 }
-export function replaceProLibrary(session, library) {
+const feedRange = accountId =>
+  IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"]);
+
+// Read keys rather than deserializing the whole offline archive on each alarm.
+export async function proManifest(accountId) {
+  const { index, keys } = await transact((_, tx) => ({
+    index: tx.objectStore("proSync").get("manifest:" + accountId),
+    keys: tx.objectStore("proCache").getAllKeys(feedRange(accountId)),
+  }), "readonly");
+  const saved = index.result;
+  if (saved?.accountId !== accountId || !saved.versions || !saved.metadata) return null;
+  const present = new Set(keys.result.map(key => key[2]));
+  for (const id of Object.keys(saved.versions))
+    if (!present.has(id)) delete saved.versions[id];
+  return saved;
+}
+
+export function replaceProLibrary(session, library, previous) {
   const { accountId } = session;
-  const normalized = normalizeLibrary(library, accountId);
+  if (library.accountId !== accountId) throw Error("Account changed during sync.");
+  const reuse = new Set();
+  const normalized = normalizeLibrary({ ...library, feeds: library.feeds.map(feed => {
+    if (Array.isArray(feed.items)) return feed;
+    if (library.sync !== 1 || previous?.accountId !== accountId ||
+        !library.versions[feed.feed_id] || previous.versions[feed.feed_id] !== library.versions[feed.feed_id])
+      throw Error("Incomplete library. Retry sync.");
+    reuse.add(feed.feed_id);
+    return { ...feed, items: [] };
+  }) }, accountId);
   return proWrite(session, tx => {
     // If an edit landed while fetching pages, preserve its optimistic mirror
     // until the next push. A snapshot must never overwrite unsent work.
     const pending = tx.objectStore("proOutbox").count(outboxRange(accountId));
     pending.onsuccess = () => {
       if (pending.result) return;
-      installLibrary(tx, accountId, library, normalized);
+      installLibrary(tx, accountId, library, normalized, reuse);
     };
   });
 }
-function installLibrary(tx, accountId, library, normalized) {
-  tx.objectStore("proSync").put(library.feedLimit ?? 100, "limit:" + accountId);
+function installLibrary(tx, accountId, library, normalized, reuse) {
+  const sync = tx.objectStore("proSync");
+  // A local edit can invalidate a marker while the network request is in flight.
+  const current = sync.get("manifest:" + accountId);
+  sync.put(library.feedLimit ?? 100, "limit:" + accountId);
   const cache = tx.objectStore("proCache");
   // Update source mappings in the same transaction as the snapshot. A web
   // subscription matching a local public URL should suppress local polling.
@@ -297,27 +338,43 @@ function installLibrary(tx, accountId, library, normalized) {
       if (kind === "public" && sourceUrl)
         cache.put({ sourceUrl, feedId, kind }, [accountId, "source", sourceUrl]);
   };
-  const range = IDBKeyRange.bound([accountId, "feed", ""], [accountId, "feed", "\uffff"]);
-  const previous = cache.getAll(range);
-  previous.onsuccess = () => {
-    const oldByFeed = new Map(previous.result.map((feed) => [feed.pro.feedId, feed]));
-    for (const feed of previous.result) cache.delete([accountId, "feed", feed.pro.feedId]);
+  const keys = cache.getAllKeys(feedRange(accountId));
+  keys.onsuccess = () => {
+    const existing = new Set(keys.result.map(key => key[2]));
+    for (const key of keys.result) if (!active.has(key[2])) cache.delete(key);
+    const metadata = {};
     for (const feed of normalized) {
-      const old = oldByFeed.get(feed.pro.feedId);
-      feed.photos = old?.photos;
-      feed.reading = old?.reading;
-      const previousItems = new Map(old?.items.map(item => [item.id, item]));
-      for (const item of feed.items) {
-        const prior = previousItems.get(item.id);
-        if (prior?.link === item.link && prior?.full) {
-          item.full = prior.full;
-          item.cached = prior.cached;
-        }
-        if (prior && item.read === prior.read && item.star === prior.star)
-          item.changed = prior.changed;
+      const id = feed.pro.feedId;
+      metadata[id] = JSON.stringify({ ...feed, items: undefined });
+      if (reuse.has(id)) {
+        if (!existing.has(id) || current.result?.versions?.[id] !== library.versions[id]) return tx.abort();
+        if (current.result.metadata[id] === metadata[id]) continue;
       }
-      cache.put(feed, [accountId, "feed", feed.pro.feedId]);
+      const key = [accountId, "feed", id];
+      const request = cache.get(key);
+      request.onsuccess = () => {
+        const old = request.result;
+        feed.photos = old?.photos;
+        feed.reading = old?.reading;
+        if (reuse.has(id)) feed.items = old.items;
+        else if (old) {
+          const previousItems = new Map(old.items.map(item => [item.id, item]));
+          for (const item of feed.items) {
+            const prior = previousItems.get(item.id);
+            if (prior?.link === item.link && prior?.full) {
+              item.full = prior.full;
+              item.cached = prior.cached;
+            }
+            if (prior && item.read === prior.read && item.star === prior.star)
+              item.changed = prior.changed;
+          }
+        }
+        cache.put(feed, key);
+      };
     }
+    const key = "manifest:" + accountId;
+    if (library.sync === 1) sync.put({ accountId, metadata, versions: library.versions }, key);
+    else sync.delete(key);
   };
 }
 // One transaction spans the optimistic mirror, outbox and sequence counter,
@@ -342,6 +399,16 @@ export function changeItems(changes, field, value, stamp, expected) {
     if (accountId) {
       const state = sync.get(key);
       state.onsuccess = () => { counter = state.result || { deviceSequence: 0 }; };
+      // Even a rejected or superseded edit may leave the server version
+      // unchanged. Never reuse an optimistic local slice as authoritative.
+      const marker = "manifest:" + accountId;
+      const index = sync.get(marker);
+      index.onsuccess = () => {
+        if (!index.result?.versions) return;
+        for (const { feed } of groups.values())
+          if (feed.pro) delete index.result.versions[feed.pro.feedId];
+        sync.put(index.result, marker);
+      };
     }
     for (const { feed, ids } of groups.values()) {
       const store = tx.objectStore(feed.pro ? "proCache" : "feeds");

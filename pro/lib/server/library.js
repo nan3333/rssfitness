@@ -28,37 +28,90 @@ export async function libraryFeeds(client, accountId) {
   );
 }
 
-export async function libraryPage(client, accountId, cursor) {
+async function libraryMetadata(client, accountId) {
+  const page = { accountId, feeds: await libraryFeeds(client, accountId) };
+  if (page.feeds.some((f) => f.kind === "private"))
+    page.storage = {
+      used: await privateUsage(client, accountId),
+      limit: privateLimit,
+    };
+  page.folders = (
+    await client.query(
+      "SELECT id,name,sort_order FROM folders WHERE account_id=$1 ORDER BY sort_order,name",
+      [accountId],
+    )
+  ).rows;
+  page.sidebarOrder =
+    (
+      await client.query(
+        "SELECT settings->'sidebarOrder' AS positions FROM account_settings WHERE account_id=$1",
+        [accountId],
+      )
+    ).rows[0]?.positions || [];
+  return page;
+}
+
+// Compute opaque cache validators inside PostgreSQL, without transferring
+// articles or loading their large text fields. xmin and ctid identify an
+// article and state row versions (including same-ID rewrites). Never order or
+// resume by these physical fields. A table rewrite can cause a harmless miss.
+// Keep the visible set aligned with entryWindow, including ALL older stars.
+// Member IDs come only from the authorized metadata in this same snapshot.
+export async function libraryManifest(client, accountId) {
+  const page = await libraryMetadata(client, accountId);
+  const versions = {}, counts = {};
+  for (const kind of ["public", "private"]) {
+    const members = page.feeds.filter(f => f.kind === kind);
+    if (!members.length) continue;
+    const tenant = kind === "private" ? "AND e.account_id=$1" : "";
+    const { rows } = await client.query(
+      `SELECT m.id, revision.items, encode(sha256(convert_to(
+          concat('v1:${kind}:',$1::uuid,':',m.id,':',m.paused,':',member.revision,':',revision.data),
+          'UTF8')), 'hex') AS version
+       FROM unnest($2::uuid[], $3::boolean[]) AS m(id,paused)
+       JOIN ${kind === "public" ? "public_feed_memberships" : "private_feeds"} member
+         ON member.account_id=$1 AND member.${kind === "public" ? "feed_id" : "id"}=m.id
+           AND member.removed_at IS NULL
+       CROSS JOIN LATERAL (
+         SELECT count(*)::int AS items, string_agg(concat(v.item_id,':',v.tx,':',v.loc,':',s.xmin,':',s.ctid,':',
+             COALESCE(s.is_read,false),':',COALESCE(s.is_starred,false)), ',' ORDER BY v.item_id) AS data
+         FROM (
+           (SELECT e.item_id,e.xmin::text AS tx,e.ctid::text AS loc
+            FROM ${kind}_entries e WHERE e.feed_id=m.id ${tenant}
+              ${kind === "public" ? "AND NOT m.paused" : ""}
+            ORDER BY e.first_seen_at DESC,e.item_id LIMIT 100)
+           UNION
+           SELECT e.item_id,e.xmin::text,e.ctid::text
+           FROM ${kind}_entry_state saved JOIN ${kind}_entries e
+             ON e.feed_id=saved.feed_id AND e.item_id=saved.item_id ${tenant}
+           WHERE saved.account_id=$1 AND saved.feed_id=m.id AND saved.is_starred
+         ) v LEFT JOIN ${kind}_entry_state s
+            ON s.account_id=$1 AND s.feed_id=m.id AND s.item_id=v.item_id
+       ) revision`,
+      [accountId, members.map(f => f.feed_id), members.map(f => f.paused)]);
+    for (const row of rows) {
+      versions[row.id] = row.version;
+      counts[row.id] = row.items;
+    }
+  }
+  return { ...page, sync: 1, versions, counts };
+}
+
+export async function libraryPage(client, accountId, cursor, requested) {
   const first = !cursor;
   const [feedId, itemId] = cursor
     ? cursor.split(".")
     : ["00000000-0000-0000-0000-000000000000", ""];
   const page = { accountId, entries: [] };
-  if (first) {
-    page.feeds = await libraryFeeds(client, accountId);
-    if (page.feeds.some((f) => f.kind === "private"))
-      page.storage = {
-        used: await privateUsage(client, accountId),
-        limit: privateLimit,
-      };
-    page.folders = (
-      await client.query(
-        "SELECT id,name,sort_order FROM folders WHERE account_id=$1 ORDER BY sort_order,name",
-        [accountId],
-      )
-    ).rows;
-    page.sidebarOrder =
-      (
-        await client.query(
-          "SELECT settings->'sidebarOrder' AS positions FROM account_settings WHERE account_id=$1",
-          [accountId],
-        )
-      ).rows[0]?.positions || [];
-  }
+  if (requested) page.partial = true;
+  else if (first) Object.assign(page, await libraryMetadata(client, accountId));
   // Enumerate only cheap membership keys. Explicitly bound the expensive
   // lateral probes even if Postgres chooses a sort above the UNION. Fetch
   // more windows for sparse feeds until we have a full page plus lookahead.
-  const ids = first
+  // Requested IDs only narrow the existing tenant-scoped membership probes.
+  const ids = requested
+    ? requested.filter(id => id >= feedId).sort()
+    : first
     ? page.feeds.map((f) => f.feed_id).sort()
     : (
         await client.query(

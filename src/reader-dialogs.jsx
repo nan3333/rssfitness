@@ -113,9 +113,114 @@ function PrivateFields({ forced, cloud }) {
   );
 }
 
+function replacementError(error) {
+  switch (error.code || error.message) {
+    case "ACCOUNT_CHANGED":
+    case "SUBSCRIPTION_CHANGED":
+    case "FEED_NOT_FOUND":
+      return "The account or subscription changed. Close the editor and reload the reader.";
+    case "PRIVATE_FEED_DUPLICATE":
+      return "Another private feed already uses these credentials.";
+    case "PRIVATE_FEED_ORIGIN_CHANGED":
+      return "Use the same publisher domain as the original private feed.";
+    case "PRIVATE_FEED_PAUSED":
+      return "Activate this feed in your Pro account before replacing access.";
+    case "INVALID_FEED_AUTH":
+      return "Use a private link without login details and check the bearer token.";
+    case "HTTPS_FEED_REQUIRED":
+    case "INVALID_FEED_URL":
+    case "FEED_DESTINATION_BLOCKED":
+      return "Enter a direct HTTPS feed link from the publisher.";
+    case "PRIVATE_FEED_CHECK_FAILED":
+      return "The publisher check failed. Verify the link and token, then try again.";
+    default:
+      // Never display a raw network or publisher error alongside credentials.
+      return "Could not confirm the replacement. Check your account and retry with the same credentials.";
+  }
+}
+
+// Separate from the feed editor so a regular Save cannot persist credentials
+// as local feed properties, preferences or sync metadata.
+function PrivateAccess({ feed, host, busy, setBusy, back }) {
+  const address = useRef(null);
+  const token = useRef(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    if (!busy) address.current.focus();
+  }, [busy]);
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !confirmed) return;
+    const url = address.current.value.trim();
+    const bearer = token.current.value.trim();
+    setConfirmed(false);
+    setError("");
+    if (url.length > 4096 || bearer.length > 4096) {
+      setError("Each credential must be at most 4,096 characters. Check the publisher’s instructions.");
+      (url.length > 4096 ? address : token).current.focus();
+      return;
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.port || hasLoginCredentials(parsed))
+        throw Error();
+    } catch {
+      setError("Enter the publisher’s HTTPS feed link without a username or password.");
+      address.current.focus();
+      return;
+    }
+    address.current.value = "";
+    token.current.value = "";
+    setBusy(true);
+    try {
+      await host.replacePrivateAccess(feed, url, bearer);
+      back(true);
+    } catch (e) {
+      setError(replacementError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={submit} autoComplete="off">
+      <h2 id="accessTitle">Replace private access</h2>
+      <p>Use a link on the same publisher domain. Pro will check the new credentials and encrypt them for this feed.
+        Saved articles, stars and reading history stay in place.</p>
+      {feed.retainedLocal && <p>Your separate local copy still uses the previous link.
+        Revoke it with the publisher.</p>}
+      <label>
+        New private feed URL
+        <input ref={address} type="password" autoComplete="off" inputMode="url" required
+          disabled={busy} onChange={() => setConfirmed(false)} />
+      </label>
+      <label>
+        Bearer token (optional)
+        <input ref={token} type="password" autoComplete="off" aria-describedby="tokenHint"
+          disabled={busy} onChange={() => setConfirmed(false)} />
+      </label>
+      <p id="tokenHint">Leave blank for link-only access. This removes any saved bearer token.
+        Never enter your account password.</p>
+      <label className="localPause">
+        <input type="checkbox" required disabled={busy} checked={confirmed}
+          onChange={e => setConfirmed(e.target.checked)} />
+        I confirm these credentials are for the same feed.
+      </label>
+      <p role="alert">{error}</p>
+      <p role="status">{busy && "Checking private access…"}</p>
+      <footer>
+        <button type="button" disabled={busy} onClick={() => back(false)}>Back</button>
+        <button className="primary" disabled={busy || !confirmed}>Replace access</button>
+      </footer>
+    </form>
+  );
+}
+
 export function FeedDialog({ draft, host, groups, close, saved }) {
   const { feed, folder } = draft;
   const replacement = useRef(null);
+  const accessButton = useRef(null);
+  const [replacing, setReplacing] = useState(false);
   const [forced, setForced] = useState(false);
   const [pauseLocal, setPauseLocal] = useState(feed?.pro ? true : !!feed?.localPaused);
   const personal = needsPrivacy(feed?.sourceUrl || feed?.url);
@@ -130,6 +235,11 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
   useLayoutEffect(() => {
     ref.current.showModal();
   }, []);
+  function back(updated) {
+    setReplacing(false);
+    setMessage(updated ? "Private access saved. Only revoke credentials you’ve confirmed are different from the ones you just saved." : "");
+    requestAnimationFrame(() => accessButton.current?.focus());
+  }
   async function submit(e) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -187,10 +297,15 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
     <dialog
       ref={ref}
       id={feed ? "editor" : "subscription"}
-      aria-labelledby="feedTitle"
-      onCancel={close}
+      aria-labelledby={replacing ? "accessTitle" : "feedTitle"}
+      onCancel={e => {
+        if (!replacing) return close();
+        e.preventDefault();
+        if (!busy) back(false);
+      }}
     >
-      <form onSubmit={submit}>
+      {replacing && <PrivateAccess {...{ feed, host, busy, setBusy, back }} />}
+      <form onSubmit={submit} hidden={replacing}>
         <h2 id="feedTitle">{feed ? "Edit feed" : "Subscribe"}</h2>
 
         {!feed && (
@@ -314,6 +429,12 @@ export function FeedDialog({ draft, host, groups, close, saved }) {
           </p>
         ) : (
           <p id="accessHint">{host.accessHint?.()}</p>
+        )}
+        {feed?.pro?.kind === "private" && host.replacePrivateAccess && (
+          feed.pro.paused ? <p>Activate this feed in your Pro account before replacing access.</p> :
+            <button type="button" ref={accessButton} disabled={busy} onClick={() => setReplacing(true)}>
+              Replace private access
+            </button>
         )}
         <p role="alert">{message}</p>
         <footer>

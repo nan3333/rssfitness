@@ -1,4 +1,4 @@
-import { readLibrary } from "../../../src/library.js";
+import { readIncremental, readLibrary } from "../../../src/library.js";
 import { needsPrivacy } from "../../../packages/reader-core/privacy.js";
 import { layoutPayload } from "../../../src/sidebar.js";
 import { normalizeLibrary } from "../../../src/reader-model.js";
@@ -9,6 +9,7 @@ import { prepareRecovery, recover } from "./recovery.js";
 async function request(path, body, method = body ? "POST" : "GET") {
   const response = await fetch("/api/v1/" + path, {
     method,
+    redirect: "error",
     cache: "no-store",
     ...(body && {
       headers: { "Content-Type": "application/json" },
@@ -16,7 +17,8 @@ async function request(path, body, method = body ? "POST" : "GET") {
     }),
   });
   const data = await response.json();
-  if (data.error === "ACCOUNT_CHANGED") throw Error("Account changed. Close this dialog and reload.");
+  if (data.error === "ACCOUNT_CHANGED")
+    throw Object.assign(Error("Account changed. Close this dialog and reload."), { code: data.error });
   if (response.status === 402)
     throw Error(
       "Your Pro subscription needs attention. Reload to choose a plan or open Account and billing to update payment details.",
@@ -43,6 +45,7 @@ const prefKey = (feed) => "rssfitness:" + feed.pro.accountId + ":" + feed.url;
 
 export function webHost() {
   let reload, timer, accountId, generation = 0, refreshAfter = 0;
+  let snapshot;
   const revisions = new Map();
   const unavailable = new Map();
   function watchCollection(feeds, version) {
@@ -83,13 +86,20 @@ export function webHost() {
     },
     async list() {
       const version = ++generation;
-      const library = await readLibrary((cursor) =>
-        request("library?cursor=" + encodeURIComponent(cursor)),
-      );
-      this.feedLimit = library.feedLimit ?? 100;
-      if (version === generation) accountId = library.accountId;
+      const prior = snapshot;
+      const library = await readIncremental((cursor, query) =>
+        request("library?cursor=" + encodeURIComponent(cursor) + query), prior);
+      if (library.sync === 1) {
+        const old = new Map(prior?.feeds.map(f => [f.feed_id, f.items]));
+        for (const feed of library.feeds) feed.items ??= old.get(feed.feed_id);
+      }
       watchCollection(library.feeds, version);
       const feeds = normalizeLibrary(library, library.accountId);
+      if (version === generation) {
+        this.feedLimit = library.feedLimit ?? 100;
+        accountId = library.accountId;
+        snapshot = library.sync === 1 ? library : undefined;
+      }
       for (const feed of feeds) {
         const settings = JSON.parse(
           localStorage.getItem(prefKey(feed)) || "{}",
@@ -192,6 +202,15 @@ export function webHost() {
         folder: feed.folder,
       });
       return "pro:private:" + id;
+    },
+    async replacePrivateAccess(feed, url, token) {
+      const { kind, feedId, accountId: expectedAccountId } = feed.pro;
+      if (kind !== "private" || !expectedAccountId || accountId !== expectedAccountId)
+        throw Error("ACCOUNT_CHANGED");
+      const result = await request(endpoint(feed), {
+        expectedAccountId, url, auth: token ? { type: "bearer", token } : null,
+      }, "PUT");
+      if (result?.updated !== true || result.id !== feedId) throw Error("REPLACEMENT_UNCONFIRMED");
     },
     async edit(feed, { title, folder, reading, photos }) {
       await request(endpoint(feed), { title, folder }, "PATCH");

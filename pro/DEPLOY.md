@@ -2,11 +2,21 @@
 
 ## Production readiness
 
-**19 December 2026 · Staging candidate 0.5.4 through 0013 · Paid launch on hold**
+**19 December 2026 · Staging candidate 0.5.5 through 0013 · Paid launch on hold**
 
 The staging jobs bundle includes one static single-item feed at `/qa-feed.xml` for bounded collection rehearsals. Use a unique query per disposable subscription. Never target external publishers for a load test. The web and live builds omit this file.
 
-See the [0.5.4 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
+### Incremental sync and private access in 0.5.5
+
+Deploy the worker and API together before distributing snapshots. Schema 0013 is sufficient. Let older worker claims drain before allowing replacements. Clients still accept full library pages on rollback. Disable replacements during rollback and retain the new encrypted values. Rolling back application code cannot restore a revoked link.
+
+The web reader keeps a per-session index in memory. The extension saves its index alongside the offline library. Initial sync requests all feeds. Later pulls compare an account-scoped index and fetch pages for changed feeds, checking the index again before installation. Database work still scales with visible items. Measure provider usage before revising the spending gate.
+
+For an exposed credential, have the publisher revoke it before reactivating a paused subscription. Obtain a fresh HTTPS link on the same origin. In the active Pro feed choose **Edit feed → Replace private access**. Confirm the same subscription and enter the new link and any required bearer token. Leaving the token blank clears it. A failed publisher check leaves the connection unchanged. Resubmitting the current values is a no-op. Confirm the next collection succeeds and only revoke superseded credentials. Update or remove any retained local copy separately.
+
+The reader cannot revoke publisher credentials, verify ownership of a different path on the same origin, or scrub past exports. Check that the publisher has removed the retired credential from future media links. Never put links or tokens in reports.
+
+See the [0.5.5 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 

@@ -50,14 +50,27 @@ for (const engine of [chromium, firefox]) {
     const folders = [{ id: "folder", name: "Travel" }];
     let library = { accountId: "original", folders, feeds: [sample("public", 1), sample("private", 2)] };
     let lost = true;
-    const writes = [], errors = [];
-    await context.route("**/*", route => {
+    let releaseCheck;
+    const checking = new Promise(resolve => { releaseCheck = resolve; });
+    const writes = [], errors = [], replacements = [];
+    await context.route("**/*", async route => {
       const req = route.request();
       const { pathname, hostname } = new URL(req.url());
       if (hostname !== "reader.invalid") return route.abort();
       if (pathname === "/") return route.fulfill({contentType:"text/html",
         body:'<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body></body></html>'});
       if (pathname === "/api/v1/library") return route.fulfill({json:library});
+      if (pathname === "/api/v1/feeds/private/" + library.feeds[1]?.feed_id && req.method() === "PUT") {
+        replacements.push(req.postDataJSON());
+        assert.equal(new URL(req.url()).search, "");
+        if (replacements.length === 1) {
+          await checking;
+          return route.fulfill({ status: 422, json: { error: "PRIVATE_FEED_CHECK_FAILED" } });
+        }
+        if (replacements.length === 2)
+          return route.fulfill({ status: 500, json: { error: "dummy-link" } });
+        return route.fulfill({json:{updated:true, id:library.feeds[1].feed_id}});
+      }
       if (pathname === "/api/v1/feeds/public/import" || pathname === "/api/v1/feeds/private") {
         const body = req.postDataJSON();
         writes.push(body);
@@ -87,7 +100,81 @@ for (const engine of [chromium, firefox]) {
       await p.addScriptTag({ content: bundle.outputFiles[0].text });
       return p;
     }
-    let page = await open(320);
+    // Exercise the private access form independently of ordinary feed edits.
+    let page = await open(1280);
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.fetch = (url, options) => {
+        if (options?.method === "PUT" && options.redirect !== "error")
+          throw Error("Unsafe credential redirect policy");
+        return send(url, options);
+      };
+    });
+    await page.evaluate(() => mount(false));
+    const editAccess = page.getByRole("button", { name: "Replace private access" });
+    await page.locator("#sidebar").getByText("Source 1").click();
+    await page.click("#edit");
+    await page.locator("#editor").waitFor();
+    assert.equal(await editAccess.count(), 0);
+    await page.keyboard.press("Escape");
+    await page.locator("#sidebar").getByText("Source 2").click();
+    await page.click("#edit");
+    await page.fill("#title", "Pending edit");
+    await editAccess.click();
+    const address = page.getByLabel("New private feed URL");
+    const token = page.getByLabel("Bearer token (optional)");
+    const confirm = page.getByLabel("I confirm these credentials are for the same feed.");
+    const submit = page.getByRole("button", { name: "Replace access", exact: true });
+    const url = "https://publisher.invalid/feed?auth=dummy-link";
+    assert.equal(await address.inputValue(), "");
+    assert.equal(await token.inputValue(), "");
+    assert.equal(await address.getAttribute("type"), "password");
+    assert.equal(await token.getAttribute("type"), "password");
+    await address.fill(url);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement.textContent === "Replace private access");
+    assert.equal(await page.inputValue("#title"), "Pending edit");
+    await page.keyboard.press("Enter");
+    assert.equal(await address.inputValue(), "");
+    await page.setViewportSize({ width: 320, height: 640 });
+    assert(await page.locator("#editor").evaluate(d => d.scrollWidth <= d.clientWidth));
+    await address.fill("http://publisher.invalid/feed");
+    await confirm.check();
+    await submit.click();
+    await page.getByText(/HTTPS feed link/).waitFor();
+    assert.equal(replacements.length, 0);
+    await address.fill(url + "x".repeat(4096));
+    await confirm.check();
+    await submit.click();
+    await page.getByText(/at most 4,096/).waitFor();
+    assert.equal(replacements.length, 0);
+    await address.fill(url);
+    await confirm.check();
+    await token.fill("synthetic-bearer");
+    assert(await submit.isDisabled());
+    await confirm.check();
+    await submit.click();
+    await page.getByText(/Checking private access/).waitFor();
+    await page.keyboard.press("Escape");
+    assert(await submit.isDisabled() && await address.isDisabled());
+    releaseCheck();
+    await page.getByText(/publisher check failed/).waitFor();
+    assert.equal(await address.inputValue(), "");
+    assert.equal(await token.inputValue(), "");
+    assert(await submit.isDisabled());
+    for (const message of [/Could not confirm the replacement/, /Only revoke credentials.*different/]) {
+      await address.fill(url);
+      await confirm.check();
+      await submit.click();
+      await page.getByText(message).waitFor();
+      assert.doesNotMatch(await page.innerText("#editor"), /dummy-link|synthetic-bearer/);
+    }
+    assert.equal(await page.inputValue("#title"), "Pending edit");
+    assert.deepEqual(replacements.map(r => r.auth), [{type:"bearer",token:"synthetic-bearer"}, null, null]);
+    assert(replacements.every(r => r.expectedAccountId === "original" && r.url === url));
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /dummy-link|synthetic-bearer/);
+    await page.close();
+    page = await open(320);
     await page.evaluate(() => mount(false));
     await page.click("#search");
     assert.equal(await page.evaluate(() => document.activeElement.name), "term");

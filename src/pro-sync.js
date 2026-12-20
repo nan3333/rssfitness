@@ -1,4 +1,4 @@
-import {readLibrary} from "./library.js";
+import { readIncremental } from "./library.js";
 import { checkProConsent } from "./pro-permissions.js";
 import { needsPrivacy } from "../packages/reader-core/privacy.js";
 import * as db from "./store.js";
@@ -184,8 +184,7 @@ export async function syncSelected(selected, accountId, progress) {
       return { id: feedId, kind };
     });
     await saveLayout(layout, session);
-    library.sidebarOrder = layout.map((row) => row.id);
-    await db.replaceProLibrary(session, library);
+    return syncNow();
   }
   return library;
 }
@@ -231,9 +230,11 @@ export function syncNow() {
 }
 
 async function pull(session) {
-  const library = await readLibrary(cursor=>request("/api/v1/library?cursor="+encodeURIComponent(cursor), { session }));
-  if(library.accountId!==session.accountId)throw Error("Account changed during sync.");
-  await db.replaceProLibrary(session, library);
+  const previous = await db.proManifest(session.accountId);
+  const library = await readIncremental((cursor, query) =>
+    request("/api/v1/library?cursor=" + encodeURIComponent(cursor) + query, { session }),
+    previous, session.accountId);
+  await db.replaceProLibrary(session, library, previous);
   if (globalThis.document?.querySelector("#proStatus") && await db.takeProConflict(session))
     window.dispatchEvent(new Event("rss-pro-conflict"));
   return library;
@@ -290,4 +291,14 @@ async function makePrivate(feed,replacement) {
   await syncNow();
   return "pro:private:"+id;
 }
-globalThis.rssProSync = { saveLayout, makePrivate, syncSelected, syncNow, updateFeed, unsubscribe, revoke, loadProfile };
+export async function replacePrivateAccess(feed, url, token) {
+  const { kind, feedId, accountId } = feed.pro;
+  if (kind !== "private" || !accountId) throw Error("ACCOUNT_CHANGED");
+  const session = await sessionReady(accountId);
+  const result = await request("/api/v1/feeds/private/" + feedId, {
+    method: "PUT", session,
+    body: { expectedAccountId: accountId, url, auth: token ? { type: "bearer", token } : null },
+  });
+  if (result?.updated !== true || result.id !== feedId) throw Error("REPLACEMENT_UNCONFIRMED");
+}
+globalThis.rssProSync = { saveLayout, makePrivate, replacePrivateAccess, syncSelected, syncNow, updateFeed, unsubscribe, revoke, loadProfile };

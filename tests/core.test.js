@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readIncremental } from "../src/library.js";
 import { day, plan } from "../src/retention.js";
 import {
   parse,
@@ -12,6 +13,59 @@ import {
   youtubeVideoId,
 } from "../src/core.js";
 const base = "https://test.invalid/news/";
+test("incremental paging recovers concurrent rewrites, batches changed feeds and handles server rollback", async () => {
+  const ids = Array.from({ length: 42 }, () => crypto.randomUUID()).sort();
+  const [changed, stable] = ids;
+  const index = { accountId: "test", sync: 1, folders: [],
+    feeds: ids.map(feed_id => ({ feed_id, kind: "public" })),
+    counts: Object.fromEntries(ids.map(id => [id, id === changed || id === ids.at(-1) ? 2 : 0])),
+    versions: Object.fromEntries(ids.map(id => [id, "a".repeat(64)])) };
+  let reads = 0;
+  const groups = [];
+  const result = await readIncremental(async (cursor, query) => {
+    if (query === "&sync=1") {
+      if (++reads === 2) index.versions[changed] = "b".repeat(64);
+      return structuredClone(index);
+    }
+    const batch = query.slice(7).split(",");
+    groups.push(batch);
+    const first = cursor === "start";
+    const id = (first ? "1" : "2").repeat(64);
+    return { accountId: "test", partial: true, entries: [{ feed_id: batch[0], id, title: String(reads) }],
+      next: first ? batch[0] + "." + id : undefined };
+  }, { accountId: "test", versions: { [stable]: index.versions[stable] } });
+  assert.deepEqual(groups.map(g => g.length), [40,40,1,1,1,1]);
+  assert.ok(groups.every(g => !g.includes(stable)));
+  assert.deepEqual(groups.at(-1), [changed]);
+  assert.deepEqual(result.feeds[0].items.map(i => i.title), ["2", "2"]);
+  assert.equal(result.feeds[1].items, undefined);
+  const old = await readIncremental(async () => ({ accountId: "test", feeds: [], entries: [], folders: [] }), index);
+  assert.deepEqual(old.feeds, []);
+  assert.equal(old.versions, undefined);
+});
+
+test("incremental sync rejects malformed, out-of-scope, cross-account or unstable pages", async () => {
+  const id = crypto.randomUUID();
+  const head = { sync: 1, accountId: "a", folders: [], feeds: [{ feed_id: id, kind: "private" }],
+    counts: { [id]: 1 }, versions: { [id]: "a".repeat(64) } };
+  for (const change of [
+    { accountId: "other" }, { partial: false }, { next: "loop" },
+    { entries: [{ feed_id: crypto.randomUUID(), id: "a".repeat(64) }] },
+    { entries: [{ feed_id: id, id: "bad" }] },
+    { entries: Array(2).fill({ feed_id: id, id: "a".repeat(64) }) },
+  ]) {
+    await assert.rejects(readIncremental(async (_, query) => query === "&sync=1" ? head :
+      { accountId: "a", partial: true, entries: [], ...change }), /Account changed|Invalid/);
+  }
+  await assert.rejects(readIncremental(async () => ({ ...head, versions: {} })), /Invalid/);
+  await assert.rejects(readIncremental(async (_, q) => q === "&sync=1" ? head :
+    { accountId: "a", partial: true, entries: [] }), /Library changed/);
+  let serial = 0;
+  await assert.rejects(readIncremental(async (_, q) => q === "&sync=1"
+    ? { ...head, versions: { [id]: String(++serial).repeat(64) } }
+    : { accountId: "a", partial: true, entries: [] }), /Library changed/);
+  assert.equal(serial, 4);
+});
 test("YouTube feed links and Shorts resolve only to validated video IDs", async () => {
   const id = "Abc_12-xy89";
   for (const path of ["www.youtube.com/watch?v=" + id + "&list=ignored",

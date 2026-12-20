@@ -255,6 +255,114 @@ for (const engine of [chromium, firefox]) {
       return {refused,stillLinked,paused,resumed};
     });
     assert.deepEqual(retained, {refused:true, stillLinked:true, paused:true, resumed:true});
+    const replacement = await a.evaluate(async () => {
+      const { accountId } = await db.getProSession();
+      const feedId = crypto.randomUUID();
+      const link = "https://publisher.invalid/show?auth=test-secret";
+      const feed = { pro: { kind:"private", accountId, feedId } };
+      const requests = [];
+      window.fetch = async (path, options) => {
+        requests.push({ path, method: options.method, ...JSON.parse(options.body) });
+        return Response.json({ id: requests.length === 1 ? "wrong" : feedId, updated:true });
+      };
+      const submit = window.rssProSync.replacePrivateAccess;
+      const invalid = await Promise.allSettled([
+        submit({ pro: { ...feed.pro, accountId: "other" } }, link),
+        submit({ pro: { ...feed.pro, kind: "public" } }, link),
+        submit(feed, link),
+      ]);
+      await submit(feed, link, "fixture-bearer");
+      const expected = "https://sync.invalid/api/v1/feeds/private/" + feedId;
+      return {
+        failed: invalid.every(r => r.status === "rejected"),
+        valid: requests.length === 2 && requests.every(r => r.method === "PUT" && r.path === expected &&
+          r.url === link && r.expectedAccountId === accountId) && requests[0].auth === null &&
+          requests[1].auth?.type === "bearer" && requests[1].auth.token === "fixture-bearer",
+        saved: (await db.getProSources(accountId)).some(row => row.sourceUrl === link),
+      };
+    });
+    assert.deepEqual(replacement, {failed:true, valid:true, saved:false});
+    // Reuse the same database across tabs to exercise alarm/surface handoff.
+    const manifest = await a.evaluate(async () => {
+      const {accountId} = await db.getProSession();
+      const ids = [crypto.randomUUID(),crypto.randomUUID()].sort();
+      const head = {sync:1, accountId, folders:[], feedLimit:500,
+        counts:Object.fromEntries(ids.map(id=>[id,1])),
+        feeds:ids.map(feed_id => ({feed_id,kind:"private",display_title:"Old"})),
+        versions:Object.fromEntries(ids.map(id=>[id,"a".repeat(64)]))};
+      window.fetch = async url => Response.json(new URL(url).searchParams.has("sync") ? head : {
+        partial:true, accountId, entries:ids.map(feed_id=>({feed_id,id:"1".repeat(64),title:"Initial"})),
+      });
+      await pro.syncNow();
+      return head;
+    });
+    const delta = await b.evaluate(async head => {
+      const { accountId } = head;
+      const [one,two] = head.feeds.map(f=>f.feed_id);
+      let calls = [], fail = false, edit = false, rename = false;
+      const snapshot = async () => (await db.list()).filter(f=>f.pro);
+      window.fetch = async (url, opts) => {
+        const query = new URL(url).searchParams;
+        if (url.endsWith("/operations")) {
+          const [op] = JSON.parse(opts.body).operations;
+          return Response.json({changes:[{id:op.id,cursor:"1",duplicate:false,conflict:"ARTICLE_NOT_IN_LIBRARY"}],
+            lastDeviceSequence:op.sequence});
+        }
+        if (query.has("sync")) {
+          if (rename) {
+            rename = false;
+            await db.update(["pro:private:" + one], f => ({...f, title:"Temporary", photos:false}));
+          }
+          calls.push("index");
+          return Response.json(head);
+        }
+        const ids = query.get("feeds").split(",");
+        calls.push(ids.map(id=>id===one?"one":id===two?"two":"unexpected").join(","));
+        if (fail) throw Error("Interrupted");
+        if (edit) {
+          edit = false;
+          const [feed] = await snapshot();
+          await db.changeItems([{feed,i:feed.items[0]}],"star",true,7);
+        }
+        return Response.json({accountId,partial:true,entries:ids.map(feed_id=>({feed_id,id:"1".repeat(64),title:"Updated"}))});
+      };
+      const sync = async () => { calls=[]; await pro.syncNow(); return calls; };
+      const idle = await sync();
+      rename = true;
+      const reverted = await sync();
+      const [restored] = await snapshot();
+      if (restored.title !== "Old" || restored.photos !== false || restored.items[0].title !== "Initial" ||
+          reverted.join() !== "index") throw Error("Concurrent title reversion lost");
+      head.feeds[1].display_title="Renamed";
+      const meta = await sync();
+      const renamed = (await snapshot())[1];
+      head.versions[two]="b".repeat(64);
+      fail = true;
+      const refused = await sync().then(()=>false,e=>e.message==="Interrupted");
+      const before = (await snapshot())[1].items[0].title;
+      fail = false;
+      const retried = await sync();
+      const after = (await snapshot())[1].items[0].title;
+      head.versions[two]="c".repeat(64);
+      edit = true;
+      await sync();
+      const optimistic = (await snapshot())[0].items[0].star;
+      const reconciled = await sync();
+      const corrected = (await snapshot())[0].items[0].star;
+      head.feeds.pop();
+      delete head.versions[two];
+      delete head.counts[two];
+      const removal = await sync();
+      const remaining = (await snapshot()).length;
+      await db.remove("pro:private:"+one);
+      const repaired = await sync();
+      return {idle,meta,name:renamed.title,retained:renamed.items[0].title,refused,before,retried,after,
+        optimistic,reconciled,corrected,removal,remaining,repaired};
+    }, manifest);
+    assert.deepEqual(delta,{idle:["index"],meta:["index"],name:"Renamed",retained:"Initial",
+      refused:true,before:"Initial",retried:["index","two","index"],after:"Updated",optimistic:true,
+      reconciled:["index","one,two","index"],corrected:false,removal:["index"],remaining:1,
+      repaired:["index","one","index"]});
     console.log(engine.name(), "session rotation, atomic edits, acknowledgment, conflict, replay, sign-out and local pause passed");
   } finally {
     await browser.close();

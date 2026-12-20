@@ -76,6 +76,8 @@ export async function POST(request) {
           `INSERT INTO public_feed_memberships (account_id, feed_id, folder_id, display_title)
            VALUES ($1, $2, $3, $4)
            ON CONFLICT (account_id, feed_id) DO UPDATE SET removed_at = NULL,
+             revision = public_feed_memberships.revision +
+               CASE WHEN public_feed_memberships.removed_at IS NOT NULL THEN 1 ELSE 0 END,
              display_title = CASE WHEN public_feed_memberships.removed_at IS NOT NULL
                OR public_feed_memberships.display_title = '' THEN EXCLUDED.display_title
                ELSE public_feed_memberships.display_title END`,

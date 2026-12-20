@@ -1,4 +1,4 @@
-import { after } from "next/server";
+import { after } from "next/server.js";
 import { collectDue } from "../../worker/collect.js";
 
 // Call only after the queue transaction commits. A failed dispatch leaves

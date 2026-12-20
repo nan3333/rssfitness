@@ -211,6 +211,8 @@ const host = {
   },
   makePrivate: (feed, replacement) =>
     globalThis.rssProSync.makePrivate(feed, replacement),
+  replacePrivateAccess: (feed, link, bearer) =>
+    globalThis.rssProSync.replacePrivateAccess(feed, link, bearer),
   async organize(before, after) {
     const layout = layoutPayload(before, after);
     if (layout.length) await globalThis.rssProSync.saveLayout(layout);

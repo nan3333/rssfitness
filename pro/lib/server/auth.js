@@ -86,7 +86,7 @@ export async function requireDeviceAccount(request, { entitlement = false } = {}
     if (!device.rows.length) return null;
     // Background library reads, profile pulls and token rotation are not
     // evidence of use. Count an explicit device edit even when it hits 402.
-    if (["POST", "PATCH", "DELETE"].includes(request.method)) {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
       const updated = await client.query(
         "UPDATE accounts SET last_interaction_at=clock_timestamp() WHERE id=$1 AND deleted_at IS NULL RETURNING id",
         [row.account_id],

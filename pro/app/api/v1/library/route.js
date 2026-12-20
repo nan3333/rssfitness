@@ -1,6 +1,6 @@
 import { tiers } from "../../../../lib/plans.js";
 import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
-import { libraryFeeds, libraryPage } from "../../../../lib/server/library.js";
+import { libraryFeeds, libraryManifest, libraryPage } from "../../../../lib/server/library.js";
 import { readLibrary } from "../../../../../src/library.js";
 import { HttpError, requireAccount } from "../../../../lib/server/auth.js";
 import { transaction } from "../../../../lib/server/db.js";
@@ -10,6 +10,9 @@ export async function GET(request) {
   try {
     const { accountId, feedLimit } = await requireAccount(request, { entitlement: true });
     const params = new URL(request.url).searchParams;
+    if ((params.has("sync") || params.has("feeds")) &&
+        (params.has("pending") || params.getAll("cursor").length !== 1))
+      return json({ error: "INVALID_SYNC" }, 400);
     if (params.has("pending")) {
       const feeds = await transaction(client => libraryFeeds(client, accountId), { accountId });
       return json({ pending: feeds.filter(f => f.pending).map(f => f.feed_id) });
@@ -23,6 +26,24 @@ export async function GET(request) {
       )
     )
       return json({ error: "INVALID_CURSOR" }, 400);
+    if (params.has("sync")) {
+      if (params.get("sync") !== "1" || params.getAll("sync").length !== 1 ||
+          cursor !== "start" || params.has("feeds"))
+        return json({ error: "INVALID_SYNC" }, 400);
+      const manifest = await transaction(async client => {
+        // Pin the snapshot before setting the RLS context. A removal or
+        // downgrade must not split the metadata and entry validators.
+        await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        await client.query("SELECT set_config('app.account_id',$1,true)", [accountId]);
+        return libraryManifest(client, accountId);
+      });
+      return json({ ...manifest, feedLimit });
+    }
+    const requested = params.get("feeds")?.split(",");
+    if (requested && (params.getAll("feeds").length !== 1 ||
+        requested.length > 40 || new Set(requested).size !== requested.length ||
+        !requested.every(id => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id))))
+      return json({ error: "INVALID_FEEDS" }, 400);
     const getPage = async (position) => {
       const page = await transaction(
         (client) =>
@@ -30,10 +51,11 @@ export async function GET(request) {
             client,
             accountId,
             position === "start" ? null : position,
+            requested,
           ),
         { accountId },
       );
-      if (position === "start") page.feedLimit = feedLimit;
+      if (position === "start" && !requested) page.feedLimit = feedLimit;
       return page;
     };
     if (cursor !== null) return json(await getPage(cursor));

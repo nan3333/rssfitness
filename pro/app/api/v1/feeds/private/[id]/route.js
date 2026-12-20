@@ -1,10 +1,27 @@
 import { lockState } from "../../../../../../lib/server/state-locks.js";
 import { privateFeedFilter } from "../../../../../../lib/server/private-secrets.js";
+import { replacePrivateCredentials } from "../../../../../../lib/server/replace-private-credentials.js";
+import { scheduleCollection } from "../../../../../../lib/server/collection.js";
 import { requireAccount } from "../../../../../../lib/server/auth.js";
 import { transaction } from "../../../../../../lib/server/db.js";
 import { errorResponse, json, readJson } from "../../../../../../lib/server/http.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export async function PUT(request, { params }) {
+  try {
+    const actor = await requireAccount(request, { entitlement: true });
+    const { id } = await params;
+    if (!uuid.test(id)) return json({ error: "INVALID_FEED_ID" }, 400);
+    const body = await readJson(request, 24_000);
+    const feedId = id.toLowerCase();
+    if (await replacePrivateCredentials(actor, feedId, body))
+      scheduleCollection(actor.accountId, [feedId]);
+    return json({ id: feedId, updated: true });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
 
 export async function DELETE(request, { params }) {
   try {

@@ -1,5 +1,10 @@
 # RSS fitness changelog
 
+## 0.5.5 · Staging candidate
+
+- Reuse unchanged Pro articles across syncs. The reader downloads article pages only for feeds that changed.
+- Replace a private Pro feed’s link or bearer token in Edit feed while keeping its folder, saved articles and read history.
+
 ## 0.5.4 · Staging candidate
 
 - Check the collection queue every minute on staging while keeping the hourly feed refresh interval.

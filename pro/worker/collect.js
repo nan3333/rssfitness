@@ -5,6 +5,7 @@ import { decryptPrivateValues, privateFeedFilter, feedScope } from "../lib/serve
 import { fetchAndParseFeed } from "../lib/server/safe-feed-fetch.js";
 
 import { refreshMinutes } from "./schedule.js";
+import { lockStorage } from "../lib/server/storage.js";
 
 const codeWhitelist = new Set([
   "FEED_DESTINATION_BLOCKED", "FEED_TIMEOUT", "FEED_TOO_LARGE",
@@ -61,8 +62,11 @@ export async function claimPrivateJobs(client, target) {
       );
       if (!feed.rows.length) continue;
     }
-    await client.query("UPDATE private_feed_jobs SET lease_until = now() + interval '3 minutes', attempts = attempts + 1 WHERE account_id = $1 AND feed_id = $2", [row.account_id, row.feed_id]);
-    jobs.push(row);
+    const { rows: [claim] } = await client.query(
+      `UPDATE private_feed_jobs SET lease_until = now() + interval '3 minutes', attempts = attempts + 1
+       WHERE account_id = $1 AND feed_id = $2 RETURNING lease_until::text AS lease`,
+      [row.account_id, row.feed_id]);
+    jobs.push({ ...row, lease: claim.lease });
     if (jobs.length === 4) break;
   }
   return jobs;
@@ -89,14 +93,28 @@ export async function claimJobs(client, target) {
 
 import { saveEntries } from "./entries.js";
 
+// A replacement invalidates an in-flight claim. Neither a late response
+// nor a late failure may touch the archive or release the new claim.
+async function ownsPrivateClaim(client, job, feed) {
+  await lockStorage(client, job.account_id);
+  const result = await client.query(
+    `SELECT 1 FROM private_feeds f JOIN private_feed_jobs j
+       ON j.account_id=f.account_id AND j.feed_id=f.id
+     WHERE f.account_id=$1 AND f.id=$2 AND f.encrypted_url=$3 AND f.removed_at IS NULL
+       AND j.lease_until=$4::timestamptz FOR UPDATE OF f,j`,
+    [job.account_id, job.feed_id, feed.encrypted_url, job.lease]);
+  return result.rows.length === 1;
+}
+
 async function collectPrivate(job) {
   const feed = await workerTransaction(async (client) => {
     const result = await client.query(
       `SELECT encrypted_url, encrypted_auth, wrapped_data_key, kms_key_id,
               etag, last_modified, source_title, next_check_at > now() AS early_refresh
        FROM private_feeds WHERE account_id = $1 AND id = $2 AND removed_at IS NULL
+         AND EXISTS (SELECT FROM private_feed_jobs WHERE account_id=$1 AND feed_id=$2 AND lease_until=$3::timestamptz)
          AND public.can_collect_private(account_id,id)`,
-      [job.account_id, job.feed_id],
+      [job.account_id, job.feed_id, job.lease],
     );
     return result.rows[0] || null;
   }, { accountId: job.account_id });
@@ -121,6 +139,7 @@ async function collectPrivate(job) {
     });
     stage = "store";
     return await workerTransaction(async (client) => {
+      if (!(await ownsPrivateClaim(client, job, feed))) return "skipped";
       const stored = await storePrivateBatch(client, job.account_id, job.feed_id,
         data.notModified ? [] : data.items || []);
       const updated = await client.query(
@@ -144,7 +163,8 @@ async function collectPrivate(job) {
     }, { accountId: job.account_id });
   } catch (error) {
     const code = stage === "store" ? "FEED_STORAGE_FAILED" : stage === "decrypt" ? "FEED_DECRYPT_FAILED" : safeError(error);
-    await workerTransaction(async (client) => {
+    const current = await workerTransaction(async (client) => {
+      if (!(await ownsPrivateClaim(client, job, feed))) return false;
       await client.query(
         `WITH retry AS (
           UPDATE private_feeds SET failures = failures + 1, last_error_code = $3,
@@ -155,7 +175,9 @@ async function collectPrivate(job) {
         FROM retry WHERE account_id = $1 AND feed_id = $2`,
         [job.account_id, job.feed_id, code],
       );
+      return true;
     }, { accountId: job.account_id });
+    if (!current) return "skipped";
     console.warn("Private feed collection failed", { stage, code, diagnostic: safeDiagnostic(error) });
     return "failed";
   }
