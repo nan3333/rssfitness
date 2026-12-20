@@ -179,7 +179,7 @@ export async function fetchAndParseFeed(rawUrl, auth, previous = {}, { privateFe
     }
     if (response.status < 200 || response.status >= 300) throw new Error("FEED_HTTP_ERROR");
     let parsed;
-    try { parsed = await parse(response.body, current.href); }
+    try { parsed = await parse(response.body, current.href, null); }
     catch { throw new Error("FEED_PARSE_FAILED"); }
     const filter = privateFeed ? privateContentFilter(sources, bearer) : null;
     if (filter) {

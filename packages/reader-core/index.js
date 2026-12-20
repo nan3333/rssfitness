@@ -177,7 +177,9 @@ export async function parse(text, base, now = Date.now()) {
         body,
         markup: (enclosures + markup).slice(0, 256000),
         images: [...images].slice(0, 30),
-        date: Number.isFinite(Date.parse(date)) ? Date.parse(date) : now - i,
+        // Server collection passes null so storage can reuse an earlier
+        // timestamp. Local readers still assign an ordered fallback here.
+        date: Number.isFinite(Date.parse(date)) ? Date.parse(date) : now === null ? null : now - i,
         read: false,
         star: false,
         changed: 0,

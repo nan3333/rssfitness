@@ -11,7 +11,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { migrate } from "../db/migrate.js";
 import { fetchAndParseFeed } from "../lib/server/safe-feed-fetch.js";
-import { libraryPage } from "../lib/server/library.js";
+import { libraryManifest, libraryPage } from "../lib/server/library.js";
 import { maintainPrivateFeed, maintenanceOptions, scopedJobs } from "../scripts/private-maintenance.js";
 import { privateContentFilter } from "../lib/server/private-content.js";
 import { saveEntries } from "../worker/entries.js";
@@ -105,7 +105,29 @@ test("private retry, collection, repair and export preserve identity without the
   assert.equal(data.items[1].link,"https://publisher.test/safe");
   const safe = obj => assert.doesNotMatch(JSON.stringify(obj), /fixturePrivateValue|fixtureBearer/);
   safe(data);
-  await saveEntries(db,id,feed,data.items,true);
+  await saveEntries(db,id,feed,[data.items[0],...data.items],true);
+  const dates = (await db.query("SELECT published_at FROM private_entries ORDER BY title")).rows;
+  assert.ok(dates[0].published_at > dates[1].published_at);
+  // The staging rehearsal replaces credentials on a feed without pubDate.
+  // The same GUID must not move or invalidate its slice on every refresh.
+  const version = async () => (await libraryManifest(db,id)).versions[feed];
+  const original = await version();
+  assert.ok(original);
+  const published = async () => (await db.query(
+    "SELECT published_at FROM private_entries WHERE account_id=$1 AND feed_id=$2 AND item_id=$3",
+    [id,feed,data.items[0].id])).rows[0].published_at;
+  const initialDate = await published();
+  assert.ok(initialDate);
+  await saveEntries(db,id,feed,(await fetchAndParseFeed(url,auth)).items,true);
+  assert.deepEqual(await published(),initialDate);
+  assert.equal(await version(),original);
+  const dated = { ...data.items[0], date: Date.UTC(2020,1,3) };
+  await saveEntries(db,id,feed,[dated],true);
+  assert.deepEqual(await published(),new Date(dated.date));
+  assert.notEqual(await version(),original);
+  await saveEntries(db,id,feed,[{...data.items[0],body:"Edited"}],true);
+  assert.deepEqual(await published(),new Date(dated.date));
+  assert.equal((await db.query("SELECT body FROM private_entries WHERE item_id=$1",[dated.id])).rows[0].body,"Edited");
   safe((await db.query("SELECT * FROM private_entries")).rows);
   await db.query("UPDATE private_entries SET link=$1 WHERE title='One'",[url]);
   await db.exec("RESET ROLE; SET ROLE pro_worker");
