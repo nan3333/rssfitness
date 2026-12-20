@@ -50,7 +50,7 @@ export function deliverLocalAlert(summary, minutes = refreshMinutes()) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+async function main() {
   try {
     workerScope();
     const summary = await workerTransaction(async client => {
@@ -65,3 +65,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 2;
   }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

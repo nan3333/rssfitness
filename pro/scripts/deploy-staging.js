@@ -12,6 +12,10 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
     STAGING_APP_ID,
     STAGING_JOBS_ID,
     RSS_NEON_PROJECT_ID,
+    MONITOR_RESEND_KEY,
+    MONITOR_INBOX_KEY,
+    MONITOR_FROM,
+    MONITOR_BRANCH_ID,
   } = env;
   if (env.GITHUB_REF !== "refs/heads/codex/staging" || env.GITHUB_EVENT_NAME !== "push")
     throw Error("Deploy only on a staging branch push");
@@ -22,8 +26,15 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
   )
     throw Error("Set distinct project-scoped VERCEL_APP_TOKEN and VERCEL_JOBS_TOKEN in pro-staging");
   if (!RSS_NEON_PROJECT_ID?.trim()) throw Error("Set RSS_NEON_PROJECT_ID in pro-staging");
+  if (!/^br-[a-z0-9-]+$/.test(MONITOR_BRANCH_ID))
+    throw Error("Set MONITOR_BRANCH_ID to the verified staging branch in pro-staging");
   if (!VERCEL_TEAM_ID || !STAGING_APP_ID || !STAGING_JOBS_ID || STAGING_APP_ID === STAGING_JOBS_ID)
     throw Error("Configure distinct staging projects and their team in pro-staging");
+  const grants = [VERCEL_APP_TOKEN.trim(), VERCEL_JOBS_TOKEN.trim(), MONITOR_RESEND_KEY];
+  if (MONITOR_INBOX_KEY) grants.push(MONITOR_INBOX_KEY);
+  if (MONITOR_FROM !== "alerts@notify.rss.fitness" || !/^re_\S+$/.test(MONITOR_RESEND_KEY) ||
+      (MONITOR_INBOX_KEY && /\s/.test(MONITOR_INBOX_KEY)) || new Set(grants).size !== grants.length)
+    throw Error("Configure distinct staging monitor credentials and the verified sender in pro-staging");
 
   async function request(token, path, data) {
     const url = new URL(path, "https://api.vercel.com");
@@ -84,7 +95,10 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
       env: {
         STAGING_COLLECTION_TOKEN: dispatchToken,
         RSS_NEON_PROJECT_ID,
-        ...(!jobs && { PUBLIC_APP_URL: manifest.stagingOrigin }),
+        ...(jobs ? {
+          RSS_NEON_BRANCH_ID: MONITOR_BRANCH_ID,
+          MONITOR_RESEND_KEY, MONITOR_FROM, ...(MONITOR_INBOX_KEY && { MONITOR_INBOX_KEY }),
+        } : { PUBLIC_APP_URL: manifest.stagingOrigin }),
       },
       meta: { stagingCommit: env.GITHUB_SHA },
     });

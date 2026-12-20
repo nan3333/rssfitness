@@ -12,6 +12,9 @@ const env = {
   STAGING_APP_ID: "web",
   STAGING_JOBS_ID: "worker",
   RSS_NEON_PROJECT_ID: "reader",
+  MONITOR_RESEND_KEY: "re_sender_fixture",
+  MONITOR_FROM: "alerts@notify.rss.fitness",
+  MONITOR_BRANCH_ID: "br-staging-only",
 };
 
 function fixture(denied = 403) {
@@ -38,6 +41,8 @@ function fixture(denied = 403) {
       const body = JSON.parse(options.body);
       assert.equal(auth, "Bearer " + body.project + "-key");
       assert.doesNotMatch(options.body, /web-key|worker-key/);
+      if (body.project === "web")
+        assert.doesNotMatch(options.body, /RSS_NEON_BRANCH_ID|br-staging-only|MONITOR_|re_sender_fixture|inbox-fixture|alerts@notify/);
       assert.equal(body.env.RSS_NEON_PROJECT_ID, "reader");
       deployments.push(body);
       return Response.json({ id: "dpl_" + body.project, target: body.target });
@@ -63,8 +68,39 @@ test("both Vercel tokens must pass their own checks and be denied on the other p
     const tokens = f.deployments.map((d) => d.env.STAGING_COLLECTION_TOKEN);
     assert.equal(f.deployments[1].env.PUBLIC_APP_URL, "https://rssfitness-22ma.vercel.app");
     assert(!("PUBLIC_APP_URL" in f.deployments[0].env));
+    assert.equal(f.deployments[0].env.MONITOR_RESEND_KEY, env.MONITOR_RESEND_KEY);
+    assert.equal(f.deployments[0].env.MONITOR_FROM, env.MONITOR_FROM);
+    assert.equal(f.deployments[0].env.RSS_NEON_BRANCH_ID, env.MONITOR_BRANCH_ID);
+    assert(!("MONITOR_BRANCH_ID" in f.deployments[0].env));
+    assert(!("MONITOR_INBOX_KEY" in f.deployments[0].env));
     assert.equal(tokens[0], tokens[1]);
     assert.match(tokens[0], /^[a-f0-9]{64}$/);
+  }
+});
+
+test("only the staging jobs runtime receives a configured inbox key", async () => {
+  for (const key of ["", "inbox-fixture"]) {
+    const f = fixture();
+    await deployStaging({ ...env, MONITOR_INBOX_KEY: key, FOUNDERMAIL_KEY: "unrelated" }, f);
+    const [jobs, web] = f.deployments;
+    assert.equal(jobs.env.MONITOR_INBOX_KEY, key || undefined);
+    assert.equal("MONITOR_INBOX_KEY" in jobs.env, !!key);
+    assert.equal("MONITOR_INBOX_KEY" in web.env, false);
+    assert.doesNotMatch(JSON.stringify(f.deployments), /unrelated/);
+    assert.doesNotMatch(JSON.stringify({ ...jobs, env: undefined }), /MONITOR_|re_sender_fixture|inbox-fixture/);
+  }
+});
+
+test("missing or mixed monitor configuration is refused before any provider call", async () => {
+  for (const changes of [
+    { MONITOR_FROM: undefined }, { MONITOR_FROM: "other@notify.rss.fitness" },
+    { MONITOR_RESEND_KEY: undefined }, { MONITOR_RESEND_KEY: "" }, { MONITOR_RESEND_KEY: "re_ " },
+    { MONITOR_INBOX_KEY: " " }, { MONITOR_INBOX_KEY: env.MONITOR_RESEND_KEY },
+    { MONITOR_INBOX_KEY: env.VERCEL_APP_TOKEN }, { VERCEL_JOBS_TOKEN: env.MONITOR_RESEND_KEY },
+  ]) {
+    const f = fixture();
+    await assert.rejects(deployStaging({ ...env, ...changes }, f), /staging monitor credentials/);
+    assert.equal(f.calls.length, 0);
   }
 });
 
@@ -75,6 +111,8 @@ test("no deployment with broad, missing, swapped or duplicated grants or inconcl
     { VERCEL_APP_TOKEN: env.VERCEL_JOBS_TOKEN, VERCEL_JOBS_TOKEN: env.VERCEL_APP_TOKEN },
     { GITHUB_EVENT_NAME: "pull_request" },
     { RSS_NEON_PROJECT_ID: "" },
+    { MONITOR_BRANCH_ID: undefined, RSS_NEON_BRANCH_ID: "br-other" },
+    { MONITOR_BRANCH_ID: "production" },
   ]) {
     const f = fixture();
     await assert.rejects(deployStaging({ ...env, ...changes }, f));

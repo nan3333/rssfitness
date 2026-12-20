@@ -116,6 +116,10 @@ jobs:
         env:
           VERCEL_APP_TOKEN: ${{ secrets.VERCEL_APP_TOKEN }}
           VERCEL_JOBS_TOKEN: ${{ secrets.VERCEL_JOBS_TOKEN }}
+          MONITOR_RESEND_KEY: ${{ secrets.MONITOR_RESEND_KEY }}
+          MONITOR_INBOX_KEY: ${{ secrets.MONITOR_INBOX_KEY }}
+          MONITOR_FROM: ${{ vars.MONITOR_FROM }}
+          MONITOR_BRANCH_ID: ${{ vars.MONITOR_BRANCH_ID }}
           RSS_NEON_PROJECT_ID: ${{ vars.RSS_NEON_PROJECT_ID }}
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}

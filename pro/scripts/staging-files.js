@@ -8,7 +8,11 @@ export function stagingFiles(jobs) {
     "pro/app/api/cron/collect/route.js", "pro/app/api/webhooks/stripe/route.js",
   ];
   const dirs = ["pro/lib", "pro/worker", "packages/reader-core"];
-  if (!jobs) {
+  if (jobs) {
+    paths.push("pro/monitor/route.js", "pro/monitor/run.js", "pro/monitor/store.js",
+      "pro/scripts/pilot-alerts.js", "pro/scripts/collection-health.js", "pro/scripts/worker-scope.js",
+      "pro/scripts/monitor.js", "pro/scripts/foundermail.js");
+  } else {
     paths.push("build.js", "pro/public/icon.png", "pro/next.config.mjs", "pro/proxy.js",
       "pro/public/samples/blue-hour.svg", "pro/public/samples/last-train.mp3",
       "pro/public/samples/wave.mp4", "pro/public/samples/wave.webm",
@@ -30,7 +34,9 @@ export function stagingFiles(jobs) {
     if (path.resolve(file) !== fs.realpathSync(file) || file.includes(".env"))
       throw Error("Unexpected staging source");
     const encoding = /\.(png|mp3|mp4|webm)$/.test(file) ? "base64" : "utf-8";
-    return { file, encoding, data: fs.readFileSync(file, encoding) };
+    // Only the staging jobs bundle mounts the monitor as a Next.js route.
+    const destination = file === "pro/monitor/route.js" ? "pro/app/api/cron/monitor/route.js" : file;
+    return { file: destination, encoding, data: fs.readFileSync(file, encoding) };
   });
   const config = JSON.parse(fs.readFileSync("pro/vercel.json", "utf8"));
   if (jobs) {
@@ -45,6 +51,7 @@ export function stagingFiles(jobs) {
     // Rehearse the live cadence on the separate jobs slot only.
     if (config.crons?.length !== 1 || config.crons[0].path !== "/api/cron/collect" ||
         config.crons[0].schedule !== "* * * * *") throw Error("Unexpected staging collection schedule");
+    config.crons.push({ path: "/api/cron/monitor", schedule: "12,27,42,57 * * * *" });
     files.push({file:"pro/next.config.mjs",encoding:"utf-8",data:
       'import path from "node:path"; export default {turbopack:{root:path.resolve("..")},serverExternalPackages:["pg"],poweredByHeader:false};'});
   } else {

@@ -1,5 +1,6 @@
 import test from "node:test";
 import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { stagingFiles } from "../scripts/staging-files.js";
@@ -33,17 +34,32 @@ const web = {
 };
 const jobs = { ...staging, ...worker, STAGING_JOBS: "1", VERCEL_ENV: "production" };
 
-test("only the dedicated staging jobs deployment schedules minute collection", () => {
+test("staging jobs alone mount the monitor and schedule it independently of minute collection", () => {
   const cwd = process.cwd();
   try {
     process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
-    const config = jobs => JSON.parse(stagingFiles(jobs).files.find(f => f.file === "pro/vercel.json").data);
-    assert.equal(config(false).crons, undefined);
-    assert.deepEqual(config(true).crons, [{ path: "/api/cron/collect", schedule: "* * * * *" }]);
-      const fixtures = jobs => stagingFiles(jobs).files.filter(f => f.file === "pro/public/qa-feed.xml");
-      assert.deepEqual(fixtures(false), []);
-      assert.equal(fixtures(true).length, 1);
-      assert.match(fixtures(true)[0].data, /<title>Scheduled test<\/title>/);
+    const jobs = stagingFiles(true).files;
+    const web = stagingFiles(false).files;
+    const config = files => JSON.parse(files.find(f => f.file === "pro/vercel.json").data);
+    const collect = { path: "/api/cron/collect", schedule: "* * * * *" };
+    assert.equal(config(web).crons, undefined);
+    assert.deepEqual(config(jobs).crons, [collect,
+      { path: "/api/cron/monitor", schedule: "12,27,42,57 * * * *" },
+    ]);
+    assert.deepEqual(JSON.parse(readFileSync("pro/vercel.json", "utf8")).crons, [collect]);
+    const route = "pro/app/api/cron/monitor/route.js";
+    assert.equal(existsSync(route), false);
+    assert.equal(jobs.find(f => f.file === route).data, readFileSync("pro/monitor/route.js", "utf8"));
+    const allowed = [route, "pro/monitor/run.js", "pro/monitor/store.js",
+      "pro/scripts/pilot-alerts.js", "pro/scripts/collection-health.js", "pro/scripts/worker-scope.js",
+      "pro/scripts/monitor.js", "pro/scripts/foundermail.js"];
+    assert.deepEqual(jobs.map(f => f.file).filter(file =>
+      file === route || file.startsWith("pro/monitor/") || file.startsWith("pro/scripts/")).sort(), allowed.sort());
+    assert.equal(web.some(f => allowed.includes(f.file) || f.file.startsWith("pro/monitor/")), false);
+    const fixtures = files => files.filter(f => f.file === "pro/public/qa-feed.xml");
+    assert.deepEqual(fixtures(web), []);
+    assert.equal(fixtures(jobs).length, 1);
+    assert.match(fixtures(jobs)[0].data, /<title>Scheduled test<\/title>/);
   } finally {
     process.chdir(cwd);
   }
