@@ -363,6 +363,89 @@ for (const engine of [chromium, firefox]) {
       refused:true,before:"Initial",retried:["index","two","index"],after:"Updated",optimistic:true,
       reconciled:["index","one,two","index"],corrected:false,removal:["index"],remaining:1,
       repaired:["index","one","index"]});
+
+    // A compact handoff must survive switching surfaces without storing article
+    // bodies in the manifest or treating an optimistic mirror as authoritative.
+    const compact = await a.evaluate(async () => {
+      const session = await db.getProSession();
+      const id = crypto.randomUUID(), stamp = "d".repeat(64);
+      const data = {
+        accountId:session.accountId, sync:1, compact:true, stamp, feedLimit:100,
+        folders:[{id:"folder",name:"News"}], sidebarOrder:[id], storage:{used:34},
+        sizes:[1], feeds:[{feed_id:id, kind:"private", folder_id:"folder", display_title:"Local news",
+          items:[{id:"9".repeat(64), title:"Post", body:"Offline body", starred:false}]}],
+      };
+      window.fetch = async url => {
+        const query = new URL(url).searchParams;
+        if (query.get("compact") !== "1" || query.has("known")) throw Error("Unexpected upgrade request");
+        return Response.json(data);
+      };
+      await pro.syncNow();
+      return data;
+    });
+    const header = await b.evaluate(id => db.proManifest(id), compact.accountId);
+    assert.equal(header.stamp, compact.stamp);
+    assert.deepEqual(header.sidebarOrder, compact.sidebarOrder);
+    assert.deepEqual(header.storage, compact.storage);
+    assert(!("items" in header.feeds[0]));
+    assert.doesNotMatch(JSON.stringify(header), /Offline body/);
+    const handoff = await b.evaluate(async data => {
+      const { accountId, stamp } = data;
+      const id = data.feeds[0].feed_id, url = "pro:private:" + id;
+      const current = async () => (await db.list()).find(f => f.url === url);
+      const calls = [];
+      let race;
+      window.fetch = async (path, options) => {
+        if (path.endsWith("/operations")) {
+          const [op] = JSON.parse(options.body).operations;
+          calls.push("conflict");
+          return Response.json({changes:[{id:op.id, cursor:String(op.sequence),
+            duplicate:false, conflict:"ARTICLE_NOT_IN_LIBRARY"}], lastDeviceSequence:op.sequence});
+        }
+        const query = new URL(path).searchParams;
+        if (query.get("compact") !== "1") throw Error("Unexpected page request");
+        if (!query.has("known")) {
+          calls.push("snapshot");
+          return Response.json(data);
+        }
+        if (query.get("known") !== stamp) throw Error("Stale validator");
+        calls.push("idle");
+        if (race === "rename")
+          await db.update([url], f => ({...f,title:"Temporary",reading:"full"}));
+        if (race === "remove") await db.remove(url);
+        if (race === "star") {
+          const feed = await current();
+          await db.changeItems([{feed,i:feed.items[0]}],"star",true,11);
+        }
+        race = null;
+        return Response.json({sync:1, accountId, unchanged:true, stamp});
+      };
+      race = "rename";
+      await pro.syncNow();
+      const restored = await current();
+      race = "star";
+      await pro.syncNow();
+      const optimistic = (await current()).items[0].star;
+      if ((await db.proManifest(accountId))?.stamp) throw Error("Dirty article authorized reuse");
+      await pro.syncNow();
+      const corrected = (await current()).items[0].star;
+      race = "remove";
+      const aborted = await pro.syncNow().then(() => false, () => true);
+      if (await current() || (await db.proManifest(accountId))?.stamp) throw Error("Missing cache authorized reuse");
+      await pro.syncNow();
+      const repaired = (await current()).items[0].body;
+      window.fetch = async () => Response.json({accountId, feeds:[], entries:[], folders:[]});
+      await pro.syncNow();
+      const rolledBack = !(await db.proManifest(accountId)) && !(await current());
+      return {calls, title:restored.title, folder:restored.folder, reading:restored.reading,
+        body:restored.items[0].body, optimistic, corrected, aborted, repaired, rolledBack};
+    }, compact);
+    assert.deepEqual(handoff, {
+      calls:["idle","idle","conflict","snapshot","idle","snapshot"],
+      title:"Local news", folder:"News", reading:"full", body:"Offline body",
+      optimistic:true, corrected:false, aborted:true, repaired:"Offline body", rolledBack:true,
+    });
+    console.log(engine.name(), "compact cross-tab handoff, metadata, optimistic conflict, cache repair and rollback passed");
     console.log(engine.name(), "session rotation, atomic edits, acknowledgment, conflict, replay, sign-out and local pause passed");
   } finally {
     await browser.close();

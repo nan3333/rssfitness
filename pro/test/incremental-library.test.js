@@ -66,6 +66,7 @@ test("incremental library reuses unchanged collections, tracks visible revisions
     return data;
   };
   const manifest = () => get("cursor=start&sync=1");
+  const compact = "cursor=start&sync=1&compact=1";
   const first = await manifest();
   assert.equal(first.sync, 1);
   assert.equal(first.accountId, account);
@@ -79,6 +80,8 @@ test("incremental library reuses unchanged collections, tracks visible revisions
   assert.equal(legacy.counts, undefined);
   for (const field of ["feeds", "storage", "sidebarOrder", "folders", "feedLimit"])
     assert.deepEqual(first[field], legacy[field]);
+  // 101 items over just two feeds should keep using selective pages.
+  assert.deepEqual(await get(compact), first);
   for (const query of [
     "sync=1",
     "cursor=start&sync=1&pending=1",
@@ -91,9 +94,20 @@ test("incremental library reuses unchanged collections, tracks visible revisions
     "cursor=start&feeds=" + pub + "," + pub,
     "cursor=start&feeds=" + pub + "&sync=1",
     "cursor=start&feeds=" + pub + "&feeds=" + priv,
+    "cursor=start&compact=1",
+    "cursor=start&sync=1&known=" + "f".repeat(64),
+    "cursor=start&sync=1&compact=0",
+    compact + "&compact=1",
+    compact + "&feeds=" + pub,
+    compact + "&pending=1",
+    compact + "&known=",
+    compact + "&known=" + "F".repeat(64),
+    compact + "&known=" + "f".repeat(63),
+    compact + ("&known=" + "f".repeat(64)).repeat(2),
   ])
     await get(query, 400);
   await get("cursor=start&sync=1", 401, "x".repeat(43));
+  await get(compact, 401, "x".repeat(43));
 
   // Source check time and metadata are already in the manifest. Neither
   // an invisible old article nor another tenant's state changes the version.
@@ -177,9 +191,66 @@ test("incremental library reuses unchanged collections, tracks visible revisions
   const restored = await rejoin();
   assert.notEqual(restored, removed.versions[pub]);
   assert.equal(await rejoin(), restored);
+  await t.test("compact reads match the scoped full reader and validate all metadata", async () => {
+    await db.exec(`RESET ROLE;
+      DELETE FROM public_entries WHERE feed_id='${pub}' AND item_id>lpad(to_hex(100),64,'0');
+      INSERT INTO private_entries(account_id,feed_id,item_id,body)
+        VALUES ('${account}','${priv}',repeat('b',64),'private article');
+      SET ROLE pro_app;`);
+    const snapshot = await get(compact);
+    assert.equal(snapshot.compact, true);
+    assert.match(snapshot.stamp, /^[a-f0-9]{64}$/);
+    assert.deepEqual(snapshot.sizes, snapshot.feeds.map(f => f.items.length));
+    assert.equal(snapshot.sizes.reduce((n,x) => n+x, 0), 100);
+    const { compact: flag, sizes, sync, stamp, ...full } = snapshot;
+    assert.equal(sync, 1);
+    assert.deepEqual(full, await get(""));
+    assert.doesNotMatch(JSON.stringify(snapshot), /private-url|other article|wrong namespace/);
+    const check = compact + "&known=" + stamp;
+    assert.deepEqual(await get(check), { sync: 1, accountId: account, unchanged: true, stamp });
+    await get(check, 401, "x".repeat(43));
+    assert.deepEqual(await get(compact + "&known=" + "0".repeat(64)), snapshot);
+    let previous = snapshot;
+    async function change(sql) {
+      await db.exec("RESET ROLE; " + sql + "; SET ROLE pro_app");
+      const next = await get(compact + "&known=" + previous.stamp);
+      assert.equal(next.compact, true);
+      assert.notEqual(next.stamp, previous.stamp);
+      previous = next;
+      return next;
+    }
+    await change(`UPDATE private_feeds SET display_title='new' WHERE id='${priv}'`);
+    await change(`INSERT INTO folders(account_id,name) VALUES ('${account}','added')`);
+    await change(`INSERT INTO account_settings(account_id,settings)
+      VALUES ('${account}','{"sidebarOrder":["${priv}","${pub}"]}')`);
+    const plus = await change(`INSERT INTO billing_subscriptions(stripe_subscription_id,account_id,status,current_period_end,tier)
+      VALUES ('fixture','${account}','active',now()+interval '1 day','plus')`);
+    assert.equal(plus.feedLimit, 500);
+    const edited = await change(`UPDATE private_entry_state SET is_read=false WHERE feed_id='${priv}'`);
+    assert.equal(edited.feeds.find(f => f.feed_id===priv).items[0].read, false);
+    await change(`UPDATE public_entries SET body='visible edit' WHERE feed_id='${pub}'`);
+    await change(`DELETE FROM public_entries WHERE feed_id='${pub}'`);
+    // Escaped JSON can overflow the budget even when the raw body fits.
+    for (const markup of ["repeat(chr(34),40000)", "repeat('x',90000)"]) {
+      await db.exec(`RESET ROLE; UPDATE private_entries SET markup=${markup} WHERE feed_id='${priv}'; SET ROLE pro_app`);
+      const fallback = await get(compact + "&known=" + previous.stamp);
+      const { oversized, ...index } = fallback;
+      assert.match(oversized, /^[a-f0-9]{64}$/);
+      assert.deepEqual(index, await manifest());
+      assert.deepEqual(await get(compact + "&known=" + oversized), fallback);
+      // This client has no query method. Any repeat of the body probe fails.
+      assert.deepEqual(await library.compactLibrary({}, index, oversized), fallback);
+    }
+    await change(`DELETE FROM private_entries WHERE feed_id='${priv}'`);
+    const empty = await change(`DELETE FROM public_feed_memberships WHERE account_id='${account}';
+      DELETE FROM private_feeds WHERE account_id='${account}'`);
+    assert.deepEqual(empty.feeds, []);
+    assert.deepEqual(empty.sizes, []);
+  });
   await db.exec("RESET ROLE; UPDATE entitlements SET status='inactive'; SET ROLE pro_app");
   await get("cursor=start&sync=1", 402);
   await get("cursor=start&feeds=" + priv, 402);
+  await get(compact, 402);
 });
 
 test("manifest tracks paused public stars, resumption, retention and same-transaction replacements", async (t) => {
@@ -242,4 +313,34 @@ test("manifest tracks paused public stars, resumption, retention and same-transa
   await db.exec("UPDATE billing_subscriptions SET current_period_end=now()-interval '1 minute'");
   assert.equal(await entries(), 1);
   assert.equal(await version(), paused.versions[pub]);
+  await t.test("500 thin feeds use one bounded projection, idle skips it, and 501 entries use paging", async () => {
+    await db.exec(`RESET ROLE;
+      UPDATE billing_subscriptions SET current_period_end=now()+interval '1 day';
+      UPDATE public_feeds SET title='Scheduled trial',normalized_url=
+        'https://example.test/qa-feed.xml?run='||id::text||'&n=500';
+      DELETE FROM public_entries WHERE item_id=repeat('e',64);
+      INSERT INTO public_entries(feed_id,item_id,title,body,markup)
+        SELECT id,repeat('c',64),'Scheduled test','One item','One item'
+        FROM public_feeds WHERE id!='${pub}';
+      SET ROLE pro_app;`);
+    const index = { ...await manifest(), feedLimit: 500 };
+    assert.equal(Object.values(index.counts).filter(n => n===1).length, 500);
+    calls = 0;
+    const result = await library.compactLibrary(instrumented, index);
+    assert.equal(calls, 1);
+    assert.equal(result.compact, true);
+    assert.ok(result.feeds.every(f => f.items.length === 1));
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 64 * 1024 + 640 * 500);
+    const reordered = { ...index, feeds: [...index.feeds].reverse() };
+    const idle = await library.compactLibrary(instrumented, reordered, result.stamp);
+    assert.deepEqual(idle, { sync: 1, accountId: account, unchanged: true, stamp: result.stamp });
+    assert.equal(calls, 1);
+    await db.exec(`RESET ROLE;
+      INSERT INTO public_entries(feed_id,item_id) VALUES ('${pub}',repeat('e',64));
+      SET ROLE pro_app;`);
+    const grown = { ...await manifest(), feedLimit: 500 };
+    calls = 0;
+    assert.equal(await library.compactLibrary(instrumented, grown, result.stamp), grown);
+    assert.equal(calls, 0);
+  });
 });

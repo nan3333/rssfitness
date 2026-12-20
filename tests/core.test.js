@@ -13,6 +13,81 @@ import {
   youtubeVideoId,
 } from "../src/core.js";
 const base = "https://test.invalid/news/";
+test("compact sync takes one request on cold, idle, changed and empty libraries", async () => {
+  const id = crypto.randomUUID();
+  const first = "a".repeat(64), second = "b".repeat(64);
+  const initial = { accountId: "one", feedLimit: 100, sync: 1, compact: true, stamp: first,
+    folders: [], sidebarOrder: [id], sizes: [1], feeds: [{ feed_id: id, kind: "private",
+      items: [{ id: first, title: "First" }] }] };
+  const queries = [];
+  const get = (reply, prior) => readIncremental(async (cursor, query) => {
+    assert.equal(cursor, "start");
+    queries.push(query);
+    return structuredClone(reply);
+  }, prior, "one");
+  const cold = await get(initial);
+  assert.deepEqual(cold.feeds, initial.feeds);
+  assert.deepEqual(cold.counts, { [id]: 1 });
+  assert.deepEqual(cold.versions, { [id]: first });
+  const unchanged = { accountId: "one", sync: 1, stamp: first, unchanged: true };
+  const idle = await get(unchanged, cold);
+  assert.equal(idle.feeds[0].items, undefined);
+  assert.deepEqual(idle.sidebarOrder, [id]);
+  assert.equal(cold.feeds[0].items.length, 1);
+  const changed = await get({ ...initial, stamp: second, sizes: [0],
+    feeds: [{ ...initial.feeds[0], items: [] }] }, idle);
+  assert.deepEqual(changed.feeds[0].items, []);
+  const empty = await get({ ...initial, feeds: [], sizes: [], sidebarOrder: [] }, changed);
+  assert.deepEqual(empty.feeds, []);
+  const opt = "&sync=1&compact=1";
+  assert.deepEqual(queries, [opt, opt + "&known=" + first, opt + "&known=" + first, opt + "&known=" + second]);
+  await assert.rejects(get(unchanged), /Invalid/);
+  await assert.rejects(get(unchanged, { ...cold, versions: {} }), /Invalid/);
+  assert.equal(queries.at(-1), opt);
+  await assert.rejects(get(unchanged, { ...cold, accountId: "other" }), /Invalid/);
+  assert.equal(queries.at(-1), opt);
+  await assert.rejects(get({ ...unchanged, stamp: second }, cold), /Invalid/);
+  await assert.rejects(get({ ...unchanged, feeds: [] }, cold), /Invalid/);
+  for (const corrupt of [{folders:[null]}, {sidebarOrder:"stale"}, {feeds:[null]}, {counts:{}}]) {
+    const repaired = await get(initial, {...cold, ...corrupt});
+    assert.equal(queries.at(-1), opt);
+    assert.deepEqual(repaired.feeds, initial.feeds);
+  }
+  const feed = initial.feeds[0];
+  for (const invalid of [
+    { stamp: "broken" }, { sizes: [2] }, { sizes: [] }, { folders: null },
+    { stamp: [first] }, { feeds: [{ ...feed, feed_id: [id] }] },
+    { feeds: [{ ...feed, items: [{ id: [first] }] }] },
+    { sizes: [1,1], feeds: [feed,feed] }, { next: "more" }, { partial: true },
+    { feeds: [{ ...feed, items: [{ id: "missing" }] }] },
+    { sizes: [2], feeds: [{ ...feed, items: [...feed.items, ...feed.items] }] },
+  ]) await assert.rejects(get({ ...initial, ...invalid }), /Invalid/);
+  // An older host can ignore the new options and serve an ordinary index.
+  const v1 = { accountId: "one", sync: 1, folders: [], versions: { [id]: second },
+    counts: { [id]: 1 }, feeds: [{ feed_id:id, kind:"private" }] };
+  const requests = [];
+  const rolled = await readIncremental(async (_, q) => {
+    requests.push(q);
+    return q.startsWith("&feeds=") ? { accountId: "one", partial:true,
+      entries:[{feed_id:id,id:first,title:"Rolled back"}] } : v1;
+  }, cold, "one");
+  assert.deepEqual(requests, [opt + "&known=" + first, "&feeds=" + id, "&sync=1"]);
+  assert.equal(rolled.feeds[0].items[0].title,"Rolled back");
+  assert.equal(rolled.stamp, undefined);
+  // An oversized page should not trigger another speculative body query
+  // on idle, even after the closing v1 index has replaced the first index.
+  const hint = "f".repeat(64);
+  const heavy = await readIncremental(async (_, q) => q.includes("compact")
+    ? { ...v1, oversized: hint } : q.includes("feeds=")
+      ? { accountId: "one", partial: true, entries: [{feed_id:id, id:first}] } : v1, null, "one");
+  assert.equal(heavy.oversized, hint);
+  const check = await readIncremental(async (_, q) => {
+    assert.equal(q, opt + "&known=" + hint);
+    return { ...v1, oversized: hint };
+  }, heavy, "one");
+  assert.equal(check.feeds[0].items, undefined);
+  await assert.rejects(get({ ...unchanged,stamp:hint }, heavy), /Invalid/);
+});
 test("incremental paging recovers concurrent rewrites, batches changed feeds and handles server rollback", async () => {
   const ids = Array.from({ length: 42 }, () => crypto.randomUUID()).sort();
   const [changed, stable] = ids;
@@ -23,7 +98,7 @@ test("incremental paging recovers concurrent rewrites, batches changed feeds and
   let reads = 0;
   const groups = [];
   const result = await readIncremental(async (cursor, query) => {
-    if (query === "&sync=1") {
+    if (query.startsWith("&sync=1")) {
       if (++reads === 2) index.versions[changed] = "b".repeat(64);
       return structuredClone(index);
     }
@@ -54,14 +129,14 @@ test("incremental sync rejects malformed, out-of-scope, cross-account or unstabl
     { entries: [{ feed_id: id, id: "bad" }] },
     { entries: Array(2).fill({ feed_id: id, id: "a".repeat(64) }) },
   ]) {
-    await assert.rejects(readIncremental(async (_, query) => query === "&sync=1" ? head :
+    await assert.rejects(readIncremental(async (_, query) => query.startsWith("&sync=1") ? head :
       { accountId: "a", partial: true, entries: [], ...change }), /Account changed|Invalid/);
   }
   await assert.rejects(readIncremental(async () => ({ ...head, versions: {} })), /Invalid/);
-  await assert.rejects(readIncremental(async (_, q) => q === "&sync=1" ? head :
+  await assert.rejects(readIncremental(async (_, q) => q.startsWith("&sync=1") ? head :
     { accountId: "a", partial: true, entries: [] }), /Library changed/);
   let serial = 0;
-  await assert.rejects(readIncremental(async (_, q) => q === "&sync=1"
+  await assert.rejects(readIncremental(async (_, q) => q.startsWith("&sync=1")
     ? { ...head, versions: { [id]: String(++serial).repeat(64) } }
     : { accountId: "a", partial: true, entries: [] }), /Library changed/);
   assert.equal(serial, 4);

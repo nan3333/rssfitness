@@ -18,6 +18,7 @@ const bundle = await build({
         change: db.changeItems,
       };
       window.db = db;
+      window.webHost = webHost;
       window.mount = (offline) => {
         const host = offline ? local : webHost();
         createRoot(document.body).render(<ThemeProvider><ReaderApp host={host} /></ThemeProvider>);
@@ -100,8 +101,40 @@ for (const engine of [chromium, firefox]) {
       await p.addScriptTag({ content: bundle.outputFiles[0].text });
       return p;
     }
-    // Exercise the private access form independently of ordinary feed edits.
+    // The web host keeps a raw snapshot in memory. A confirmation needs
+    // to rebuild a reader model even when no articles came over the wire.
     let page = await open(1280);
+    const requests = await page.evaluate(async library => {
+      const host = window.webHost(), calls = [];
+      let stamp = "a".repeat(64);
+      window.fetch = async url => {
+        const query = new URL(url, location.href).searchParams;
+        if (query.get("compact") !== "1" || query.get("sync") !== "1")
+          throw Error("Expected compact library");
+        const known = query.get("known");
+        calls.push(known);
+        const header = { accountId:library.accountId, sync:1, stamp };
+        return Response.json(known === stamp ? {...header, unchanged:true} : {
+          ...library, ...header, compact:true, feedLimit:100, sizes:library.feeds.map(f=>f.items.length),
+        });
+      };
+      const first = await host.list();
+      first[0].items[0].title = "Temporary local change";
+      const idle = await host.list();
+      if (idle[0].items[0].title !== "Story 1" || !idle[0].items[0].star)
+        throw Error("Lost the last good snapshot");
+      library.feeds.shift();
+      library.feeds[0].items[0].read = true;
+      stamp = "b".repeat(64);
+      const next = await host.list();
+      if (next.length !== 1 || !next[0].items[0].read) throw Error("Stale web library");
+      if ((await host.list())[0].items[0].title !== "Story 2") throw Error("Stale article");
+      return calls;
+    }, library);
+    assert.deepEqual(requests, [null, "a".repeat(64), "a".repeat(64), "b".repeat(64)]);
+    await page.close();
+    // Exercise the private access form independently of ordinary feed edits.
+    page = await open(1280);
     await page.evaluate(() => {
       const send = window.fetch;
       window.fetch = (url, options) => {

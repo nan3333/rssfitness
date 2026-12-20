@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { privateLimit, privateUsage } from "./storage.js";
 import { privateFeedFilter } from "./private-secrets.js";
 // Keep responses under the platform limit, even for libraries with rich markup.
@@ -95,6 +96,55 @@ export async function libraryManifest(client, accountId) {
     }
   }
   return { ...page, sync: 1, versions, counts };
+}
+
+// Run inside the same repeatable-read transaction as libraryManifest. Small
+// snapshots avoid the index + page + closing index round trips. A few dense
+// feeds still benefit from selective updates, even if they fit in one page.
+export async function compactLibrary(client, manifest, known) {
+  const { versions, counts, feeds, ...metadata } = manifest;
+  const sizes = feeds.map(f => counts[f.feed_id]);
+  const total = sizes.reduce((sum, count) => sum + count, 0);
+  if (total > Math.min(500, Math.max(100, 2 * feeds.length))) return manifest;
+
+  // Feed row order and object insertion order from SQL are incidental.
+  // Keep explicit sidebar order and all account/plan/visibility inputs.
+  // Bump the namespace if the article projection changes.
+  const rows = feeds.map((f, i) => [f, sizes[i], versions[f.feed_id]]);
+  rows.sort(([a], [b]) => a.feed_id.localeCompare(b.feed_id));
+  const stamp = createHash("sha256")
+    .update(JSON.stringify(["compact-v1", metadata, rows]))
+    .digest("hex");
+  const { accountId } = manifest;
+  if (known === stamp) return { sync: 1, accountId, unchanged: true, stamp };
+  // Remember a failed size probe for this exact projection. This marker
+  // can only request the normal index, never authorize cache reuse.
+  const oversized = createHash("sha256").update("paged:" + stamp).digest("hex");
+  const paged = { ...manifest, oversized };
+  if (known === oversized) return paged;
+
+  const snapshot = {
+    ...metadata, compact: true, stamp, sizes,
+    feeds: feeds.map(feed => ({ ...feed, items: [] })),
+  };
+  const limit = 64 * 1024 + 640 * feeds.length;
+  const budget = limit - Buffer.byteLength(JSON.stringify(snapshot));
+  if (budget < 0) return paged;
+  if (!total) return snapshot;
+
+  // The manifest has already bounded the visible set to <=500 rows. Reuse
+  // the scoped projection and its SQL overflow sentinel in a single query.
+  const items = new Map(snapshot.feeds.map(f => [f.feed_id, f.items]));
+  const entries = await entryWindow(client, accountId,
+    "00000000-0000-0000-0000-000000000000", "", [...items.keys()], budget);
+  for (const { overflow, feed_id, ...item } of entries) {
+    if (overflow || !items.has(feed_id)) return paged;
+    items.get(feed_id).push(item);
+  }
+  // Include escaped strings and JSON framing in the final wire budget.
+  if (snapshot.feeds.some((f, i) => f.items.length !== sizes[i]) ||
+      Buffer.byteLength(JSON.stringify(snapshot)) > limit) return paged;
+  return snapshot;
 }
 
 export async function libraryPage(client, accountId, cursor, requested) {

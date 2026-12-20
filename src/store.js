@@ -296,6 +296,11 @@ export async function proManifest(accountId) {
   const present = new Set(keys.result.map(key => key[2]));
   for (const id of Object.keys(saved.versions))
     if (!present.has(id)) delete saved.versions[id];
+  // A compact validator covers the whole snapshot. Losing even one cached
+  // feed or invalidating one optimistic edit requires an unconditional pull.
+  if (saved.compact && (!saved.stamp || !Array.isArray(saved.feeds) ||
+      saved.feeds.length !== present.size ||
+      saved.feeds.some(f => !f || saved.versions[f.feed_id] !== saved.stamp))) return null;
   return saved;
 }
 
@@ -373,8 +378,19 @@ function installLibrary(tx, accountId, library, normalized, reuse) {
       };
     }
     const key = "manifest:" + accountId;
-    if (library.sync === 1) sync.put({ accountId, metadata, versions: library.versions }, key);
-    else sync.delete(key);
+    if (library.sync !== 1) return sync.delete(key);
+    const index = { accountId, metadata, versions: library.versions };
+    if (library.oversized) index.oversized = library.oversized;
+    if (library.compact) {
+      // Reconstruct the server header on an unchanged reply, even after a
+      // local rename. Article data stays solely in proCache.
+      const { stamp, counts, feedLimit, folders, sidebarOrder, storage } = library;
+      Object.assign(index, {
+        sync: 1, compact: true, stamp, counts, feedLimit, folders, sidebarOrder, storage,
+        feeds: library.feeds.map(({ items, ...feed }) => feed),
+      });
+    }
+    sync.put(index, key);
   };
 }
 // One transaction spans the optimistic mirror, outbox and sequence counter,

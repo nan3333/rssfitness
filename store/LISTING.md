@@ -20,9 +20,9 @@ Choose individual site permissions or allow all sites. While your browser runs, 
 
 Optional paid subscriptions add a web reader, background feed collection and sync across devices. Pro supports up to 100 feeds and Pro Plus up to 500. Both plans require an RSS fitness account and a monthly or yearly subscription. You choose which local feeds to import. Public feed sources and articles are shared. Mark personal feeds private. Your original local library stays in this browser.
 
-## What’s new in 0.5.5
+## What’s new in 0.5.6
 
-Sync faster by downloading articles only for changed Pro feeds. Replace private feed access in Edit feed while keeping your folder, stars and reading history.
+Small Pro libraries now sync in one request. When nothing has changed, the reader reuses your saved articles after a short server check. Larger libraries still download articles by changed feed.
 
 ## Assets and links
 

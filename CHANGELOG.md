@@ -1,5 +1,10 @@
 # RSS fitness changelog
 
+## 0.5.6 · Staging candidate
+
+- Sync small Pro libraries in one request. An unchanged library now needs only a short confirmation.
+- Keep per-feed updates for larger libraries and check the offline cache before reusing saved articles.
+
 ## 0.5.5 · Staging candidate
 
 - Reuse unchanged Pro articles across syncs. The reader downloads article pages only for feeds that changed.

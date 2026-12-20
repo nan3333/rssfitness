@@ -1,21 +1,80 @@
 const feedId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const digest = /^[a-f0-9]{64}$/;
+const isDigest = value => typeof value === "string" && digest.test(value);
+const validFeed = feed => typeof feed?.feed_id === "string" && feedId.test(feed.feed_id) &&
+  ["public", "private"].includes(feed.kind);
+const validHeader = data => Array.isArray(data.feeds) && Array.isArray(data.folders) &&
+  data.folders.every(f => typeof f?.id === "string" && typeof f.name === "string") &&
+  (data.sidebarOrder === undefined || Array.isArray(data.sidebarOrder)) &&
+  Number.isSafeInteger(data.feedLimit) && data.feedLimit > 0;
+
+// One validator represents the entire bounded snapshot. Use it as each
+// slice's local marker so missing or invalidated slices prevent a cache hit.
+function canReuseCompact(prior, account) {
+  return prior?.compact === true && prior.sync === 1 && isDigest(prior.stamp) &&
+    (!account || prior.accountId === account) && validHeader(prior) &&
+    prior.feeds.length === Object.keys(prior.versions || {}).length &&
+    prior.feeds.length === Object.keys(prior.counts || {}).length &&
+    new Set(prior.feeds.map(f => f?.feed_id)).size === prior.feeds.length &&
+    prior.feeds.every(f => validFeed(f) && prior.versions[f.feed_id] === prior.stamp &&
+      Number.isSafeInteger(prior.counts?.[f.feed_id]) && prior.counts[f.feed_id] >= 0 &&
+      (f.items === undefined || (Array.isArray(f.items) && f.items.length === prior.counts[f.feed_id])));
+}
+
+function compactSnapshot(head) {
+  const {sizes, ...snapshot} = head;
+  if (head.sync !== 1 || head.compact !== true || !isDigest(head.stamp) ||
+      head.next !== undefined || head.partial !== undefined || head.entries !== undefined ||
+      !validHeader(head) || !Array.isArray(sizes) || sizes.length !== head.feeds.length)
+    throw Error("Invalid compact library.");
+  const versions = {}, counts = {};
+  let total = 0;
+  for (const [i, feed] of head.feeds.entries()) {
+    if (!validFeed(feed) || versions[feed.feed_id] || !Array.isArray(feed.items) ||
+        feed.items.length !== sizes[i] || total + sizes[i] > 500 ||
+        feed.items.some((item, j) => !isDigest(item?.id) ||
+          (j > 0 && item.id <= feed.items[j - 1].id)))
+      throw Error("Invalid compact library.");
+    total += sizes[i];
+    versions[feed.feed_id] = head.stamp;
+    counts[feed.feed_id] = sizes[i];
+  }
+  return { ...snapshot, versions, counts };
+}
 
 // The operation log alone cannot describe collection, retention or membership
 // changes. Reconcile a complete index, transferring only changed feed slices.
 // A feed without an items property reuses the old slice. [] explicitly clears it.
 export async function readIncremental(fetchPage, previous, expectedAccount) {
   const index = () => fetchPage("start", "&sync=1");
-  let head = await index();
+  // Negotiate only on the first request. A paged read must finish against
+  // another index even if the library shrinks partway through.
+  const knownStamp = canReuseCompact(previous, expectedAccount) ? previous.stamp : null;
+  const sizeHint = !previous?.compact && isDigest(previous?.oversized) &&
+    (!expectedAccount || expectedAccount === previous.accountId) ? previous.oversized : null;
+  const validator = knownStamp || sizeHint;
+  let head = await fetchPage("start", "&sync=1&compact=1" + (validator ? "&known=" + validator : ""));
   const accountId = head.accountId;
-  if (!accountId || (expectedAccount && accountId !== expectedAccount))
+  if (typeof accountId !== "string" || !accountId || (expectedAccount && accountId !== expectedAccount))
     throw Error("Account changed during sync.");
+  if (head.unchanged !== undefined) {
+    if (!knownStamp || head.sync !== 1 || head.unchanged !== true || head.stamp !== knownStamp ||
+        previous.accountId !== accountId || Object.keys(head).length !== 4)
+      throw Error("Invalid unchanged library.");
+    // Preserve the raw prior snapshot for the web reader. The extension
+    // fills these slices from IndexedDB inside its installation transaction.
+    const { feeds, folders, storage, sidebarOrder, feedLimit, versions, counts } = previous;
+    return { accountId, sync: 1, compact: true, stamp: knownStamp, versions, counts,
+      feeds: feeds.map(({items, ...feed}) => feed), folders, storage, sidebarOrder, feedLimit };
+  }
+  if (head.compact !== undefined) return compactSnapshot(head);
+  const oversized = isDigest(head.oversized) ? head.oversized : undefined;
   if (head.sync === undefined) {
     // Old hosts ignore the extra flag. Reuse their first page on rollback.
     if (head.versions || head.partial || !Array.isArray(head.feeds)) throw Error("Invalid library response.");
     return readLibrary(cursor => cursor === "start" ? head : fetchPage(cursor, ""));
   }
-  const known = previous?.accountId === accountId ? previous.versions : null;
+  const known = previous?.accountId === accountId && !previous.compact ? previous.versions : null;
   const fetched = new Map();
   for (let pass = 0; pass <= 3; pass++) {
     if (head.accountId !== accountId) throw Error("Account changed during sync.");
@@ -23,15 +82,15 @@ export async function readIncremental(fetchPage, previous, expectedAccount) {
     if (head.sync !== 1 || !versions || !counts || !Array.isArray(feeds) || !Array.isArray(head.folders) ||
         Object.keys(counts).length !== feeds.length ||
         Object.keys(versions).length !== feeds.length || new Set(feeds.map(f => f.feed_id)).size !== feeds.length ||
-        feeds.some(f => !feedId.test(f.feed_id) || !["public", "private"].includes(f.kind) ||
-          !digest.test(versions[f.feed_id]) || f.items !== undefined ||
+        feeds.some(f => !validFeed(f) ||
+          !isDigest(versions[f.feed_id]) || f.items !== undefined ||
           !Number.isSafeInteger(counts[f.feed_id]) || counts[f.feed_id] < 0))
       throw Error("Invalid library index.");
     const changed = feeds.map(f => f.feed_id).filter(id =>
       known?.[id] !== versions[id] &&
       (fetched.get(id)?.version !== versions[id] || fetched.get(id).items.length !== counts[id]));
     if (!changed.length) {
-      return { ...head, feeds: feeds.map(f => known?.[f.feed_id] === versions[f.feed_id]
+      return { ...head, oversized, feeds: feeds.map(f => known?.[f.feed_id] === versions[f.feed_id]
         ? f : { ...f, items: fetched.get(f.feed_id).items }) };
     }
     if (pass === 3) break;
@@ -47,7 +106,7 @@ export async function readIncremental(fetchPage, previous, expectedAccount) {
         if (result.partial !== true || !Array.isArray(result.entries)) throw Error("Invalid library page.");
         for (const { feed_id, ...item } of result.entries) {
           const key = feed_id + "." + item.id;
-          if (!batch.has(feed_id) || !digest.test(item.id) || key <= last) throw Error("Invalid library entry.");
+          if (!batch.has(feed_id) || !isDigest(item.id) || key <= last) throw Error("Invalid library entry.");
           batch.get(feed_id).items.push(item);
           last = key;
         }

@@ -1,6 +1,6 @@
 import { tiers } from "../../../../lib/plans.js";
 import { privateFeedFilter } from "../../../../lib/server/private-secrets.js";
-import { libraryFeeds, libraryManifest, libraryPage } from "../../../../lib/server/library.js";
+import { compactLibrary, libraryFeeds, libraryManifest, libraryPage } from "../../../../lib/server/library.js";
 import { readLibrary } from "../../../../../src/library.js";
 import { HttpError, requireAccount } from "../../../../lib/server/auth.js";
 import { transaction } from "../../../../lib/server/db.js";
@@ -10,6 +10,12 @@ export async function GET(request) {
   try {
     const { accountId, feedLimit } = await requireAccount(request, { entitlement: true });
     const params = new URL(request.url).searchParams;
+    const compact = params.has("compact");
+    const known = params.get("known");
+    if ((compact && (!params.has("sync") || params.get("compact") !== "1" ||
+          params.getAll("compact").length !== 1)) ||
+        (known !== null && (!compact || params.getAll("known").length !== 1 || !/^[0-9a-f]{64}$/.test(known))))
+      return json({ error: "INVALID_SYNC" }, 400);
     if ((params.has("sync") || params.has("feeds")) &&
         (params.has("pending") || params.getAll("cursor").length !== 1))
       return json({ error: "INVALID_SYNC" }, 400);
@@ -35,9 +41,10 @@ export async function GET(request) {
         // downgrade must not split the metadata and entry validators.
         await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
         await client.query("SELECT set_config('app.account_id',$1,true)", [accountId]);
-        return libraryManifest(client, accountId);
+        const index = { ...await libraryManifest(client, accountId), feedLimit };
+        return compact ? compactLibrary(client, index, known) : index;
       });
-      return json({ ...manifest, feedLimit });
+      return json(manifest);
     }
     const requested = params.get("feeds")?.split(",");
     if (requested && (params.getAll("feeds").length !== 1 ||

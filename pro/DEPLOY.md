@@ -2,21 +2,27 @@
 
 ## Production readiness
 
-**19 December 2026 · Staging candidate 0.5.5 through 0013 · Paid launch on hold**
+**19 December 2026 · Staging candidate 0.5.6 through 0013 · Paid launch on hold**
 
 The staging jobs bundle includes one static single-item feed at `/qa-feed.xml` for bounded collection rehearsals. Use a unique query per disposable subscription. Never target external publishers for a load test. The web and live builds omit this file.
+
+### Small libraries in 0.5.6
+
+The web reader and extensions opt in with `cursor=start&sync=1&compact=1`. A bounded snapshot includes all visible articles. A subsequent request with the same account-scoped `known` value can receive a short confirmation. The server checks access and recomputes the manifest on every pull. The extension requests fresh data if any feed is missing or has a pending local article change. Keep the raw manifest, validators and private content out of logs.
+
+The shortcut accepts at most 500 visible items and at most the larger of 100 items or twice the feed count. The serialized snapshot must fit 64 KiB plus 640 bytes per feed. A dense or oversized library falls back to the per-feed index. A separate size marker lets an unchanged oversized library skip the next body-size check. It cannot authorize article reuse. Clients can cross either boundary and still use older hosts. Verify first load, idle reuse, a remote edit, removal, and the oversized fallback. No migration or feature flag is required.
 
 ### Incremental sync and private access in 0.5.5
 
 Deploy the worker and API together before distributing snapshots. Schema 0013 is sufficient. Let older worker claims drain before allowing replacements. Clients still accept full library pages on rollback. Disable replacements during rollback and retain the new encrypted values. Rolling back application code cannot restore a revoked link.
 
-The web reader keeps a per-session index in memory. The extension saves its index alongside the offline library. Initial sync requests all feeds. Later pulls compare an account-scoped index and fetch pages for changed feeds, checking the index again before installation. Database work still scales with visible items. Measure provider usage before revising the spending gate.
+The web reader keeps a per-session index in memory. The extension saves its index alongside the offline library. Initial sync requests all feeds. In paged mode later pulls compare an account-scoped index and fetch pages for changed feeds, checking the index again before installation. Database work still scales with visible items. Measure provider usage before revising the spending gate.
 
 For an exposed credential, have the publisher revoke it before reactivating a paused subscription. Obtain a fresh HTTPS link on the same origin. In the active Pro feed choose **Edit feed → Replace private access**. Confirm the same subscription and enter the new link and any required bearer token. Leaving the token blank clears it. A failed publisher check leaves the connection unchanged. Resubmitting the current values is a no-op. Confirm the next collection succeeds and only revoke superseded credentials. Update or remove any retained local copy separately.
 
 The reader cannot revoke publisher credentials, verify ownership of a different path on the same origin, or scrub past exports. Check that the publisher has removed the retired credential from future media links. Never put links or tokens in reports.
 
-See the [0.5.5 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
+See the [0.5.6 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 

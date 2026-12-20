@@ -1,4 +1,4 @@
-# Browser store answers · RSS fitness 0.5.5
+# Browser store answers · RSS fitness 0.5.6
 
 Use the [listing](LISTING.md) for public copy, screenshots and private test steps. These answers describe the production-targeted desktop packages. Hold submission until Pro and the updated policy are live and the reviewer login works. Never paste credentials into the listing, source archive, issue tracker or this file.
 
