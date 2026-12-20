@@ -61,6 +61,8 @@ test("both Vercel tokens must pass their own checks and be denied on the other p
       ],
     );
     const tokens = f.deployments.map((d) => d.env.STAGING_COLLECTION_TOKEN);
+    assert.equal(f.deployments[1].env.PUBLIC_APP_URL, "https://rssfitness-22ma.vercel.app");
+    assert(!("PUBLIC_APP_URL" in f.deployments[0].env));
     assert.equal(tokens[0], tokens[1]);
     assert.match(tokens[0], /^[a-f0-9]{64}$/);
   }

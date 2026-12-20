@@ -26,7 +26,7 @@ const live = {
 };
 const staging = { ...common, STAGING_COLLECTION_TOKEN: secret(), STRIPE_SECRET_KEY: "rk_test_fixture" };
 const web = {
-  ...staging, VERCEL_ENV: "preview", PUBLIC_APP_URL: "https://preview.vercel.app",
+  ...staging, VERCEL_ENV: "preview", PUBLIC_APP_URL: "https://rssfitness-22ma.vercel.app",
   CLERK_SECRET_KEY: "sk_test_fixture", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_fixture",
 };
 const jobs = { ...staging, ...worker, STAGING_JOBS: "1", VERCEL_ENV: "production" };
@@ -53,6 +53,7 @@ test("production preflight pins the app and checks runtime prices and exact role
 
 test("staging services validate independently and reject excess privileges", () => {
   assert.deepEqual(deploymentIssues(web, "--staging-web"), []);
+  assert.match(deploymentIssues({ ...web, PUBLIC_APP_URL: "https://other-team.vercel.app" }, "--staging-web").join(), /Wrong application origin/);
   assert.deepEqual(deploymentIssues(jobs, "--staging-jobs"), []);
   assert.ok(deploymentIssues({ ...jobs, CLERK_SECRET_KEY: web.CLERK_SECRET_KEY }, "--staging-jobs").length);
   assert.ok(deploymentIssues({ ...web, DATABASE_URL_WORKER: worker.DATABASE_URL_WORKER }, "--staging-web").length);

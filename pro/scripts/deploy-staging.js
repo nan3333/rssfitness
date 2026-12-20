@@ -1,4 +1,5 @@
 import { stagingFiles } from "./staging-files.js";
+import manifest from "../../package.json" with { type: "json" };
 import { randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -80,7 +81,11 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
       project: id,
       target,
       ...files(jobs),
-      env: { STAGING_COLLECTION_TOKEN: dispatchToken, RSS_NEON_PROJECT_ID },
+      env: {
+        STAGING_COLLECTION_TOKEN: dispatchToken,
+        RSS_NEON_PROJECT_ID,
+        ...(!jobs && { PUBLIC_APP_URL: manifest.stagingOrigin }),
+      },
       meta: { stagingCommit: env.GITHUB_SHA },
     });
     if (!created.id || created.target !== target) throw Error("Unexpected Vercel target");

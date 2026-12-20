@@ -1,5 +1,9 @@
 # RSS fitness changelog
 
+## 0.5.3 · Staging candidate
+
+- Connect the staging extension, approve devices and return from billing on the same protected preview after the Vercel team slug change.
+
 ## 0.5.2 · Staging candidate
 
 - Pause updates by default when keeping a local copy of a removed Pro feed. Resume updates whenever you choose.

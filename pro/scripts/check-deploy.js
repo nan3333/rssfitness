@@ -1,4 +1,5 @@
 import { pathToFileURL } from "node:url";
+import manifest from "../../package.json" with { type: "json" };
 import { feedKeyring } from "../lib/server/private-secrets.js";
 import { configuredPrices } from "../lib/server/entitlements.js";
 import { refreshMinutes } from "../worker/schedule.js";
@@ -58,8 +59,7 @@ export function deploymentIssues(env, target) {
       issues.push("Wrong identity environment");
     try {
       const url = new URL(env.PUBLIC_APP_URL);
-      if (live ? url.origin !== "https://rss.fitness" :
-          url.protocol !== "https:" || !url.hostname.endsWith(".vercel.app"))
+      if (url.origin !== (live ? "https://rss.fitness" : manifest.stagingOrigin))
         issues.push("Wrong application origin for this target");
       if (url.origin !== env.PUBLIC_APP_URL)
         issues.push("Use an exact origin without a trailing slash");

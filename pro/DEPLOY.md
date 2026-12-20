@@ -2,9 +2,9 @@
 
 ## Production readiness
 
-**19 December 2026 · Staging candidate 0.5.2 through 0013 · Paid launch on hold**
+**19 December 2026 · Staging candidate 0.5.3 through 0013 · Paid launch on hold**
 
-See the [0.5.2 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
+See the [0.5.3 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 
@@ -38,6 +38,10 @@ The [staging workflow](../.github/workflows/build.yml) tests and deploys both Ve
 See [Vercel domain configuration](https://vercel.com/docs/domains/working-with-domains/add-a-domain) and [GitHub Pages domains](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/about-custom-domains-and-github-pages).
 
 ## Staging automation
+
+The protected web address is https://rssfitness-22ma.vercel.app. The repository root `package.json` defines `stagingOrigin`. GitHub uses it for the snapshot build and sets `PUBLIC_APP_URL` on each web deployment. The staging status probe and preflight use the same value. The worker keeps its own address and receives no web origin. Direct deployments outside the workflow do not inherit this override.
+
+When the Vercel team slug changes, confirm the intended alias on the protected project before updating the manifest and the independent test expectations. Deploy both services through staging, then test a fresh device approval, the actual Checkout destinations and both portal returns with the downloaded build. A redirect to Vercel sign-in alone does not identify the right alias.
 
 Push reviewed changes to `codex/staging`. The validation workflow builds the app and extension packages, runs the migration and browser tests, then deploys through the GitHub environment `pro-staging`. Restrict it to that branch. Set environment variables `VERCEL_TEAM_ID`, `STAGING_APP_ID`, `STAGING_JOBS_ID` and `RSS_NEON_PROJECT_ID`. Pull requests receive no deployment credentials. No workflow here deploys the customer-facing production app.
 

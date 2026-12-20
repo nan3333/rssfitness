@@ -38,9 +38,8 @@ jobs:
       - run: node tests/release.js --clean
       - name: Build and verify staging extension snapshots
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
-        env:
-          PRO_ORIGIN: https://rssfitness-actual-capital.vercel.app
         run: |
+          export PRO_ORIGIN="$(node -p 'require("./package.json").stagingOrigin')"
           npm run build:staging
           node tests/pro-import.js --staging
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

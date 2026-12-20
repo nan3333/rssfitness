@@ -1,5 +1,6 @@
 // Local stdio MCP. No account login, credentials, arbitrary URLs, logs or writes.
 import { createInterface } from "node:readline";
+import manifest from "../../package.json" with { type: "json" };
 
 const inputs = { type: "object", properties: {}, additionalProperties: false };
 const tools = [
@@ -30,7 +31,7 @@ async function run({ name, arguments: args = {} }) {
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).length)
     throw Error("No parameters accepted");
   if (name === "check_staging") {
-    const web = await get("https://rssfitness-actual-capital.vercel.app/pro");
+    const web = await get(manifest.stagingOrigin + "/pro");
     await web.body?.cancel();
     const jobs = await get("https://rssfitness-staging-jobs.vercel.app/api/cron/collect");
     await jobs.body?.cancel();

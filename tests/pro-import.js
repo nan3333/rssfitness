@@ -6,7 +6,9 @@ import { chromium } from "playwright";
 // An isolated extension profile and synthetic device API. No real sign-in,
 // network requests or publisher data are needed for this journey.
 const staging = process.argv.includes("--staging");
-const { version } = JSON.parse(fs.readFileSync("package.json"));
+const { version, stagingOrigin } = JSON.parse(fs.readFileSync("package.json"));
+if (staging && process.env.GITHUB_ACTIONS)
+  assert.equal(process.env.PRO_ORIGIN, stagingOrigin, "Snapshot and server staging origins must match");
 const dir = path.resolve(staging ? "release/staging/v" + version + "/chrome" : "chrome");
 fs.mkdirSync("test-output", { recursive: true });
 const context = await chromium.launchPersistentContext(
@@ -27,6 +29,7 @@ try {
   const remote = [];
   const uploads = [];
   let protectedPreview = staging;
+  let mismatchedPreview = staging;
   let layout;
   let active = false,
     failPrivate = true;
@@ -39,7 +42,7 @@ try {
         return [
           200,
           {
-            verificationUrl: origin + "/pro",
+            verificationUrl: mismatchedPreview ? "https://other-team.vercel.app/pro" : origin + "/pro",
             deviceCode: "test",
             userCode: "AAAAA-BBBBB",
             expiresIn: 60,
@@ -156,6 +159,9 @@ try {
     await page.click("#proAccount");
     await page.locator("#proNotice").filter({ hasText: "Sign in to Vercel" }).waitFor();
     protectedPreview = false;
+    await page.click("#proAccount");
+    await page.locator("#proNotice").filter({ hasText: "Unexpected Pro sign-in address" }).waitFor();
+    mismatchedPreview = false;
   }
   await page.click("#proAccount");
   await page
