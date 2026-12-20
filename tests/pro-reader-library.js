@@ -158,7 +158,19 @@ for (const engine of [chromium, firefox]) {
     }, { local, folders });
     await page.click(".row");
     await page.getByText("Star for offline reading").click();
-    await page.waitForFunction(async () => (await db.getProOperations("clean")).some(op => op.field === "star"));
+    // Wait for the specific IndexedDB write, not the optimistic button state.
+    // A promise returned to waitForFunction can be truthy before it resolves.
+    const persisted = await page.evaluate(async ({ feed_id, items }) => {
+      const deadline = performance.now() + 5000;
+      do {
+        const edits = await db.getProOperations("clean");
+        if (edits.some(op => op.feedId === feed_id && op.itemId === items[0].id &&
+            op.field === "star" && op.value === true)) return true;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      } while (performance.now() < deadline);
+      return false;
+    }, local);
+    assert.equal(persisted, true, "Offline star must commit before closing the reader");
     await page.close();
     page = await open(320);
     await page.evaluate(() => mount(true));
