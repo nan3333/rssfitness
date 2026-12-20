@@ -10,7 +10,9 @@ xcrun "$tool" "$src" --project-location "$dest" --app-name RSSFitnessStaging \
   --bundle-identifier fitness.rss.staging --macos-only --swift --copy-resources --no-open --no-prompt
 project="$(find "$dest" -name '*.xcodeproj' -print -quit)"
 test -n "$project"
-xcodebuild -quiet -project "$project" -alltargets -configuration Release -sdk macosx \
+# Build the shipping container and its embedded extension. The generated
+# XCTest template imports the host with @testable and needs a Debug build.
+xcodebuild -quiet -project "$project" -target RSSFitnessStaging -configuration Release -sdk macosx \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SYMROOT="$dest/build" build
 app="$(find "$dest/build/Release" -name '*.app' -print -quit)"
 test -n "$app"

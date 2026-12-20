@@ -11,7 +11,7 @@ export async function collectionHealth(client) {
     count(*) FILTER (WHERE j.available_at <= now() AND
       (j.lease_until IS NULL OR j.lease_until < now()))::int AS due,
     count(*) FILTER (WHERE j.lease_until >= now())::int AS leased,
-    count(*) FILTER (WHERE j.lease_until < now() OR j.lease_until > now()+interval '3 minutes')::int AS "abnormalLeases",
+    count(*) FILTER (WHERE j.lease_until < now() OR j.lease_until > statement_timestamp()+interval '3 minutes')::int AS "abnormalLeases",
     count(*) FILTER (WHERE j.available_at > now() AND
       j.available_at IS DISTINCT FROM f.next_check_at)::int AS "scheduleMismatch",
     count(*) FILTER (WHERE f.last_error_code IS NOT NULL)::int AS failed,
@@ -54,7 +54,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     workerScope();
     const summary = await workerTransaction(async client => {
-      await client.query("SET TRANSACTION READ ONLY");
+      await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
       await client.query("SET LOCAL statement_timeout='10s'");
       return collectionHealth(client);
     });

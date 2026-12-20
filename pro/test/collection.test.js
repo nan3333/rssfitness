@@ -201,6 +201,18 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
     const stalled = await workerTransaction(collectionHealth);
     assert.equal(stalled[kind].abnormalLeases, 1);
     assert.equal(needsAttention(stalled), true);
+    // A fresh lease can be committed after BEGIN but before the first snapshot.
+    await db.exec("BEGIN");
+    try {
+      await new Promise(resolve => setTimeout(resolve, 15));
+      for (const [minutes, expected] of [[3, 0], [4, 1]]) {
+        await db.query(`UPDATE ${kind}_feed_jobs SET lease_until=statement_timestamp()+$2*interval '1 minute'
+          WHERE feed_id=$1`, [id, minutes]);
+        assert.equal((await collectionHealth(db))[kind].abnormalLeases, expected);
+      }
+    } finally {
+      await db.exec("ROLLBACK");
+    }
     await db.query(`UPDATE ${kind}_feed_jobs SET lease_until=NULL WHERE feed_id=$1`, [id]);
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM ${kind}_entries
        WHERE feed_id=$1 AND title='Recovered'`, [id])).rows[0].n, 1);
