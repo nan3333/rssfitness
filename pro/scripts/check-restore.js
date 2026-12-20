@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { databaseGuard } from "../lib/server/database-target.js";
+import { privacyTarget, requirePrivacyOwner } from "./privacy-target.js";
 
 export async function checkRestore(client, { cases, expectedCount }) {
   if (!Array.isArray(cases) || !cases.length || expectedCount !== cases.length)
@@ -42,16 +43,13 @@ export async function checkRestore(client, { cases, expectedCount }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let client;
   try {
-    const { MIGRATION_DATABASE_URL: connectionString, RSS_NEON_PROJECT_ID, RSS_NEON_BRANCH_ID } = process.env;
+    if (process.argv.length !== 2) throw Error("INVALID_OPTION");
     const input = JSON.parse(readFileSync(0, "utf8"));
-    const url = new URL(connectionString);
-    if (process.argv.length !== 2 || !RSS_NEON_PROJECT_ID || !RSS_NEON_BRANCH_ID ||
-        input.project !== RSS_NEON_PROJECT_ID || input.branch !== RSS_NEON_BRANCH_ID ||
-        url.hostname.includes("-pooler.") || url.searchParams.get("sslmode") !== "verify-full")
-      throw Error("INVALID_TARGET");
+    const connectionString = privacyTarget(input);
     client = new pg.Client({ connectionString, connectionTimeoutMillis: 5000 });
     await client.connect();
     await databaseGuard(connectionString, "migration")(client);
+    await requirePrivacyOwner(client);
     console.log(JSON.stringify(await checkRestore(client, input)));
   } catch {
     console.error("Suppression unconfirmed. Keep the target isolated and review the ledger and target.");

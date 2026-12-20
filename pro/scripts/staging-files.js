@@ -9,7 +9,7 @@ export function stagingFiles(jobs) {
   ];
   const dirs = ["pro/lib", "pro/worker", "packages/reader-core"];
   if (jobs) {
-    paths.push("pro/monitor/route.js", "pro/monitor/run.js", "pro/monitor/store.js",
+    paths.push("pro/monitor/route.js", "pro/monitor/run.js", "pro/monitor/store.js", "pro/monitor/privacy.js",
       "pro/scripts/pilot-alerts.js", "pro/scripts/collection-health.js", "pro/scripts/worker-scope.js",
       "pro/scripts/monitor.js", "pro/scripts/foundermail.js");
   } else {

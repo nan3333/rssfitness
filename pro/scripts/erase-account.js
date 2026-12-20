@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { databaseGuard } from "../lib/server/database-target.js";
+import { privacyTarget, requirePrivacyOwner } from "./privacy-target.js";
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/;
 const checks = [
@@ -116,18 +117,15 @@ export async function eraseAccount(client, request, apply = false) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let client;
   try {
-    const { MIGRATION_DATABASE_URL: connectionString, RSS_NEON_PROJECT_ID, RSS_NEON_BRANCH_ID } = process.env;
     const apply = process.argv.length === 3 && process.argv[2] === "--apply";
     const exporting = process.argv.length === 3 && process.argv[2] === "--export";
     if (!apply && !exporting && process.argv.length !== 2) throw Error("INVALID_OPTION");
     const request = JSON.parse(readFileSync(0, "utf8"));
-    if (!RSS_NEON_PROJECT_ID || !RSS_NEON_BRANCH_ID || request.project !== RSS_NEON_PROJECT_ID ||
-      request.branch !== RSS_NEON_BRANCH_ID ||
-      !["verify-full", "require"].includes(new URL(connectionString).searchParams.get("sslmode")))
-      throw Error("INVALID_TARGET");
+    const connectionString = privacyTarget(request);
     client = new pg.Client({ connectionString, connectionTimeoutMillis: 5000 });
     await client.connect();
     await databaseGuard(connectionString, "migration")(client);
+    await requirePrivacyOwner(client);
     if (exporting) {
       const data = await exportActivity(client, request);
       const fd = openSync(request.destination, "wx", 0o600);

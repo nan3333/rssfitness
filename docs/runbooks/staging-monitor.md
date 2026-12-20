@@ -12,13 +12,23 @@ Use the verified staging connection. Check the project and branch against the in
 SELECT current_setting('neon.project_id'), current_setting('neon.branch_id');
 SELECT name, forecast, checked_at, scheduled_at, now() - scheduled_at AS age,
        checkpoint->'state' AS levels, jsonb_array_length(checkpoint->'pending') AS pending,
-       lease_until
+       checkpoint->'privacy' AS privacy, lease_until
 FROM public.staging_monitor WHERE name = 'primary';
 ```
 
 - Expect a recent scheduled check, no pending messages and no persistent lease. Investigate a missing or over-22-minute heartbeat, repeated 503 responses or expired leases in staging job history. Confirm that both scheduled routes are registered and the cron secret matches. An interrupted run can be reclaimed after three minutes.
 - Follow [collection health](collection-health.md) for public or private failures. Recovery requires a healthy pool with checked eligible feeds. A missing diagnostic, empty pool or unchecked replacement cannot clear an incident. A failure resolved between samples may be missed.
 - Read alerts at **hello@rss.fitness**. A receipt confirms arrival. An operator must still investigate. A database outage triggers a best-effort diagnostic, deduplicated per UTC day. A resumed poll reports a gap after a missed check. If scheduling itself stops, the service cannot email while down. Review the heartbeat independently.
+
+## Daily privacy screening
+
+Install [privacy.sql](../../pro/monitor/privacy.sql) after setup and before enabling the new jobs bundle. Verify the same test target. Run the whole file in one owner transaction and roll back on any error. Confirm that the application cannot execute the function and the worker gets one row matching the [offline review](account-erasure.md). Never install an owner credential on the scheduler.
+
+The first successful primary sample each UTC day checks cancellations after six months of inactivity, stalled checkout attempts and erasure receipt deadlines. Expect a current UTC `observedAt` after the first poll, seven counts and `unavailable=false`. The drill skips this check. A failed read keeps the previous result, alerts and retries on the next poll. Investigate a missing or stale sample even if ordinary collection is healthy.
+
+- Review support and the protected register daily. The worker sends a fixed reminder when candidates, stalled checkouts or deadlines within 48 hours either side of day 30 need review. A rise in elapsed deadlines after missed samples also prompts review. Reconcile every gap against the private register. No account or billing action runs automatically.
+- A cleared prompt means the current sample has no matching signal. Only the operator can verify identity, resolve a checkout, reconcile suppression records and confirm actual disposal. Older receipts alone do not indicate recoverable copies.
+- Before rolling back, drain or reconcile pending privacy notifications with a compatible sender. Earlier bundles reject unknown event types. Retain the function for any active reader. Removing it first triggers an unavailable alert.
 
 ## Refresh the forecast from any authorized workstation
 

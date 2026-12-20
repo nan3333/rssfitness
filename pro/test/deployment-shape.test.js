@@ -50,7 +50,7 @@ test("staging jobs alone mount the monitor and schedule it independently of minu
     const route = "pro/app/api/cron/monitor/route.js";
     assert.equal(existsSync(route), false);
     assert.equal(jobs.find(f => f.file === route).data, readFileSync("pro/monitor/route.js", "utf8"));
-    const allowed = [route, "pro/monitor/run.js", "pro/monitor/store.js",
+    const allowed = [route, "pro/monitor/run.js", "pro/monitor/store.js", "pro/monitor/privacy.js",
       "pro/scripts/pilot-alerts.js", "pro/scripts/collection-health.js", "pro/scripts/worker-scope.js",
       "pro/scripts/monitor.js", "pro/scripts/foundermail.js"];
     assert.deepEqual(jobs.map(f => f.file).filter(file =>

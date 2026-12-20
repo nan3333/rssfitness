@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { handle } from "../monitor/run.js";
 
+const clear = { cancelled: 0, reviewCandidates: 0, receipts: 0,
+  deadlinesWithin48Hours: 0, deadlinesPassed: 0, recentDeadlines: 0, staleCheckouts: 0 };
+
 function fixture() {
   const env = {
     NODE_ENV: "production", VERCEL_ENV: "production", STAGING_JOBS: "1",
@@ -27,6 +30,7 @@ function fixture() {
   };
   const submissions = [];
   const options = { env, store, pause: async () => {}, read: async () => summary,
+    readReview: async () => ({ ...clear }),
     send: async (url, init) => {
       assert.equal(url, "https://api.resend.com/emails");
       assert.equal(init.redirect, "error");
@@ -49,6 +53,78 @@ function fixture() {
   };
   return { run, summary, rows, env, options, submissions };
 }
+
+test("daily privacy reminders exclude drills and suppress duplicate same-day mail", async () => {
+  const { run, rows, options, submissions } = fixture();
+  const start = Date.now();
+  options.now = () => start;
+  let calls = 0;
+  const candidate = { ...clear, cancelled: 1, reviewCandidates: 1 };
+  options.readReview = async () => { calls++; return candidate; };
+  assert.equal(await run("drill"), 204);
+  assert.equal(calls, 0);
+  assert(!rows.drill.checkpoint.privacy);
+  assert.equal(await run(), 204);
+  assert.equal(await run(), 204);
+  assert.equal(calls, 1);
+  assert.equal(submissions.length, 1);
+  assert.match(submissions[0].subject, /ALERT privacyReview/);
+  assert.deepEqual(rows.primary.checkpoint.privacy.counts, candidate);
+  options.now = () => start + 86400000;
+  assert.equal(await run(), 204);
+  assert.equal(calls, 2);
+  assert.equal(submissions.length, 2);
+  assert.notEqual(submissions[0].key, submissions[1].key);
+});
+
+test("unknown privacy leaves cases open, retries next tick and isolates collection and spending", async () => {
+  const { run, rows, options, submissions, summary } = fixture();
+  const start = Date.now();
+  options.now = () => start;
+  options.readReview = async () => ({ ...clear, staleCheckouts: 1 });
+  assert.equal(await run(), 204);
+  options.now = () => start + 86400000;
+  rows.primary.forecast.monthlyUsdCents = 6000;
+  summary.private.failed = 1;
+  options.readReview = async () => { throw Error("sensitive fixture"); };
+  assert.equal(await run(), 503);
+  for (const patch of [{ receipts: -1 }, { recentDeadlines: 1 }, { reviewCandidates: 1 },
+    { receipts: 1, deadlinesPassed: 1, deadlinesWithin48Hours: 1 }, { account: "sensitive fixture" }]) {
+    options.readReview = async () => ({ ...clear, ...patch });
+    assert.equal(await run(), 503);
+  }
+  const checkpoint = rows.primary.checkpoint;
+  assert.equal(checkpoint.privacy.review, true);
+  assert.equal(checkpoint.privacy.observedAt, new Date(start).toISOString());
+  assert.equal(checkpoint.state.spend, 60);
+  assert.equal(checkpoint.state.private, 1);
+  assert.equal(submissions.filter(m => m.subject.includes("ALERT privacyCheck")).length, 1);
+  assert.equal(submissions.some(m => m.subject.includes("RECOVERY")), false);
+  assert(!JSON.stringify({ checkpoint, submissions }).includes("sensitive fixture"));
+  options.readReview = async () => clear;
+  assert.equal(await run(), 204);
+  assert.match(submissions.at(-2).subject, /RECOVERY privacyCheck/);
+  assert.match(submissions.at(-1).subject, /RECOVERY privacyReview/);
+});
+
+test("disposal prompts include upcoming, recent and missed deadlines without alerting forever", async () => {
+  const { run, options, rows } = fixture();
+  const start = Date.now();
+  let day = 0;
+  async function check(patch, expected) {
+    options.now = () => start + day * 86400000;
+    options.readReview = async () => ({ ...clear, receipts: 2, ...patch });
+    assert.equal(await run(), 204);
+    assert.equal(rows.primary.checkpoint.privacy.review, expected);
+    day++;
+  }
+  await check({ deadlinesWithin48Hours: 1 }, true);
+  await check({ deadlinesPassed: 1, recentDeadlines: 1 }, true);
+  await check({ deadlinesPassed: 1 }, false);
+  day += 2;
+  await check({ deadlinesPassed: 2 }, true);
+  await check({ deadlinesPassed: 2 }, false);
+});
 
 test("monitor refuses missing authorization, preview app, live credentials and overlapping claims", async () => {
   const { run, env, options, submissions } = fixture();

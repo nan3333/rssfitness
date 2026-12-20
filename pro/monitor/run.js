@@ -7,6 +7,7 @@ import { evaluate } from "../scripts/pilot-alerts.js";
 import { describe } from "../scripts/monitor.js";
 import { received } from "../scripts/foundermail.js";
 import { createStore } from "./store.js";
+import { dailyPrivacy, readPrivacy } from "./privacy.js";
 
 async function health() {
   return workerTransaction(async client => {
@@ -47,6 +48,7 @@ async function unavailable(env, send) {
 }
 
 export async function monitor(name, { env = process.env, store = createStore(), read = health,
+  readReview = readPrivacy,
   send = fetch, now = Date.now, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   const drill = name === "drill";
   const ticket = await store.claim(name);
@@ -65,7 +67,9 @@ export async function monitor(name, { env = process.env, store = createStore(), 
     gapAfter = new Date(ticket.scheduledAt).toISOString();
     events.push({ key: "heartbeat", status: "recovery", level: 0 });
   }
+  const privacy = drill ? null : await dailyPrivacy(prior, readReview, iso(), events);
   const data = {
+    ...(privacy && { privacy }),
     state, sampledAt: iso(), ...(gapAfter && { gapAfter }),
     pending: [...(prior.pending ?? []), ...events.map(e => ({
       ...e, id: randomUUID().replaceAll("-", ""), at: iso(), requiresInbox: Boolean(env.MONITOR_INBOX_KEY),
@@ -111,7 +115,7 @@ export async function monitor(name, { env = process.env, store = createStore(), 
     await store.save(ticket, data);
   }
   await store.finish(ticket, data, !drill);
-  return { pending: data.pending.length, diagnostic: state.diagnostic === 1 };
+  return { pending: data.pending.length, diagnostic: state.diagnostic === 1 || privacy?.unavailable === true };
 }
 
 export async function handle(request, name, options = {}) {

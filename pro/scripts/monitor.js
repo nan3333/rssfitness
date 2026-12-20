@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { evaluate } from "./pilot-alerts.js";
 
 const messages = {
+  privacyCheck: ["Staging privacy checks available again.", "Staging privacy review unavailable. FS should check access, schema and the daily queue."],
+  privacyReview: ["No current staging privacy prompts. Confirm outstanding cases separately.", "FS should review staging inactive cancellations, stalled checkouts and disposal deadlines in the protected register. No action was taken on accounts."],
   heartbeat: ["Staging monitoring resumed after a gap. Review the missed checks."],
   delivery: ["Email delivery queue clear. Check the receipt log for confirmed deliveries.", "Email receipt missing. Check the monitor queue, sender and Inbox."],
   public: ["Public collection recovered.", "Inspect public collection failures, backlog, leases and schedule."],
