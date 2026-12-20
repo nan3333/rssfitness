@@ -1,3 +1,5 @@
+import { firefoxVerdict } from "./native-firefox.js";
+import fs from "node:fs";
 import http from "node:http";
 import assert from "node:assert/strict";
 const server = http.createServer((req, res) => {
@@ -25,73 +27,7 @@ fs.cpSync("firefox", d, { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(d + "/manifest.json"));
 manifest.host_permissions = ["http://127.0.0.1/*"];
 fs.writeFileSync(d + "/manifest.json", JSON.stringify(manifest));
-import { firefox } from "playwright";
-import fs from "node:fs";
-import path from "node:path";
-import net from "node:net";
-import { setTimeout as delay } from "node:timers/promises";
-fs.mkdirSync("test-output", { recursive: true });
-const port = 22000 + Math.floor(Math.random() * 20000);
-const uuid = crypto.randomUUID();
-const ctx = await firefox.launchPersistentContext(
-  fs.mkdtempSync("test-output/f"),
-  {
-    args: ["-start-debugger-server", String(port)],
-    firefoxUserPrefs: {
-      "devtools.debugger.remote-enabled": true,
-      "devtools.debugger.force-local": true,
-      "devtools.debugger.prompt-connection": false,
-      "extensions.webextensions.uuids": JSON.stringify({
-        [manifest.browser_specific_settings.gecko.id]: uuid,
-      }),
-    },
-  },
-);
-let socket;
 try {
-  for (let i = 0; i < 30; i++) {
-    socket = net.createConnection(port, "127.0.0.1");
-    if (
-      await new Promise((r) => {
-        socket.once("error", () => r(false));
-        socket.once("connect", () => r(true));
-      })
-    )
-      break;
-    await delay(100);
-  }
-  let buf = Buffer.alloc(0);
-  const messages = [];
-  socket.on("data", (b) => {
-    buf = Buffer.concat([buf, b]);
-    while (buf.indexOf(":") > 0) {
-      const p = buf.indexOf(":"),
-        end = p + 1 + Number(buf.subarray(0, p));
-      if (buf.length < end) break;
-      messages.push(JSON.parse(buf.subarray(p + 1, end)));
-      buf = buf.subarray(end);
-    }
-  });
-  async function request(to, type, params = {}) {
-    if (type) {
-      const json = JSON.stringify({ to, type, ...params });
-      socket.write(Buffer.byteLength(json) + ":" + json);
-    }
-    for (let i = 0; i < 100; i++) {
-      const n = messages.findIndex(
-        (m) => m.from === to && (type !== "listTabs" || m.tabs),
-      );
-      if (n >= 0) {
-        const msg = messages.splice(n, 1)[0];
-        if (msg.error) throw Error(msg.message);
-        return msg;
-      }
-      await delay(50);
-    }
-    throw Error("Firefox debugger did not respond");
-  }
-  await request("root");
-  const { addonsActor } = await request("root", "getRoot");
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + server.address().port + "/feed";
   // Firefox isolates extension pages from Playwright. Report test results in the tab title.
@@ -161,26 +97,11 @@ try {
  })()
  `,
   );
-  await request(addonsActor, "installTemporaryAddon", {
-    addonPath: path.resolve(d),
-  });
-  const page = await ctx.newPage();
-  const target = "moz-extension://" + uuid + "/reader.html";
-  page.goto(target, { timeout: 5000 }).catch(() => {});
-  let title;
-  for (let i = 0; i < 65; i++) {
-    await delay(150);
-    title = (await request("root", "listTabs")).tabs.find(
-      (t) => t.url === target,
-    )?.title;
-    if (title?.match(/^(PASS|FAIL)/)) break;
-  }
+  const title = await firefoxVerdict(d, manifest.browser_specific_settings.gecko.id, fs.mkdtempSync("test-output/f"));
   assert.equal(title, "PASS");
   console.log(
     "Firefox feed, extraction, star, media players and Patreon fallback passed",
   );
 } finally {
   server.close();
-  socket?.destroy();
-  await ctx.close();
 }

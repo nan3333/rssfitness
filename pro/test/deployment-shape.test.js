@@ -1,6 +1,8 @@
 import test from "node:test";
 import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { stagingFiles } from "../scripts/staging-files.js";
 import { deploymentIssues } from "../scripts/check-deploy.js";
 import { configuredPrices } from "../lib/server/entitlements.js";
 
@@ -30,6 +32,22 @@ const web = {
   CLERK_SECRET_KEY: "sk_test_fixture", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_fixture",
 };
 const jobs = { ...staging, ...worker, STAGING_JOBS: "1", VERCEL_ENV: "production" };
+
+test("only the dedicated staging jobs deployment schedules minute collection", () => {
+  const cwd = process.cwd();
+  try {
+    process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+    const config = jobs => JSON.parse(stagingFiles(jobs).files.find(f => f.file === "pro/vercel.json").data);
+    assert.equal(config(false).crons, undefined);
+    assert.deepEqual(config(true).crons, [{ path: "/api/cron/collect", schedule: "* * * * *" }]);
+      const fixtures = jobs => stagingFiles(jobs).files.filter(f => f.file === "pro/public/qa-feed.xml");
+      assert.deepEqual(fixtures(false), []);
+      assert.equal(fixtures(true).length, 1);
+      assert.match(fixtures(true)[0].data, /<title>Scheduled test<\/title>/);
+  } finally {
+    process.chdir(cwd);
+  }
+});
 
 test("production preflight pins the app and checks runtime prices and exact role", () => {
   assert.deepEqual(deploymentIssues(live, "--live"), []);

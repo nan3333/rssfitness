@@ -33,9 +33,17 @@ export function stagingFiles(jobs) {
   });
   const config = JSON.parse(fs.readFileSync("pro/vercel.json", "utf8"));
   if (jobs) {
+    // An inert publisher for scheduled staging probes. Never fetch an
+    // external publisher for load tests or ship this file in the live app.
+    files.push({ file: "pro/public/qa-feed.xml", encoding: "utf-8", data:
+      '<rss version="2.0"><channel><title>Staging</title><link>https://rssfitness-staging-jobs.vercel.app/</link>' +
+      '<description>Collection rehearsal</description><item><guid isPermaLink="false">fixture</guid>' +
+      '<title>Scheduled test</title><description>One item</description></item></channel></rss>' });
     config.buildCommand = "npm run build";
     config.installCommand = 'test "$STAGING_JOBS" = 1 && ' + config.installCommand;
-    config.crons = [{ path: "/api/cron/collect", schedule: "*/5 * * * *" }];
+    // Rehearse the live cadence on the separate jobs slot only.
+    if (config.crons?.length !== 1 || config.crons[0].path !== "/api/cron/collect" ||
+        config.crons[0].schedule !== "* * * * *") throw Error("Unexpected staging collection schedule");
     files.push({file:"pro/next.config.mjs",encoding:"utf-8",data:
       'import path from "node:path"; export default {turbopack:{root:path.resolve("..")},serverExternalPackages:["pg"],poweredByHeader:false};'});
   } else {

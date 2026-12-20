@@ -12,11 +12,45 @@ import https from "node:https";
 import dns from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
+import { randomBytes } from "node:crypto";
+import { encryptPrivateValues } from "../lib/server/private-secrets.js";
+import { workerTransaction } from "../lib/server/db.js";
+import { collectionHealth, deliverLocalAlert } from "./collection-health.js";
 
 const db = new PGlite({ extensions: { pgcrypto } });
 const account = crypto.randomUUID();
 const report = {};
 const round = (n) => Math.round(n * 10) / 10;
+
+async function mixedFixtures() {
+  delete process.env.LOCAL_FEED_KEY;
+  Object.assign(process.env, {
+    FEED_REFRESH_MINUTES: "60", STAGING_JOBS: "1", STRIPE_SECRET_KEY: "rk_test_fixture",
+    FEED_KEYRING: JSON.stringify({ current: "v1", keys: { v1: randomBytes(32).toString("hex") } }),
+  });
+  const second = crypto.randomUUID();
+  await db.exec(`RESET ROLE;
+    INSERT INTO accounts(id) VALUES ('${second}');
+    INSERT INTO entitlements(account_id,status,current_period_end) VALUES ('${second}','active',now()+interval '1 day');
+    INSERT INTO billing_subscriptions(stripe_subscription_id,account_id,status,current_period_end,tier)
+      VALUES ('fixture2','${second}','active',now()+interval '1 day','plus');
+    DELETE FROM public_feed_memberships WHERE feed_id IN
+      (SELECT feed_id FROM public_feed_memberships ORDER BY feed_id DESC LIMIT 25);
+    INSERT INTO public_feed_memberships(account_id,feed_id)
+      SELECT '${second}',id FROM public_feeds ORDER BY id OFFSET 475 LIMIT 475;
+    UPDATE public_feed_jobs SET available_at=now(),attempts=0 WHERE feed_id IN (SELECT feed_id FROM public_feed_memberships);`);
+  for (const tenant of [account, second]) {
+    for (let i = 0; i < 25; i++) {
+      const id = crypto.randomUUID();
+      const enc = await encryptPrivateValues(tenant, id, "https://feeds.invalid/private/" + id, null);
+      await db.query(`INSERT INTO private_feeds(account_id,id,encrypted_url,wrapped_data_key,kms_key_id,display_title)
+        VALUES ($1,$2,$3,$4,$5,'Fixture')`, [tenant, id, enc.encryptedUrl, enc.wrappedKey, enc.keyId]);
+    }
+  }
+  await db.exec(`INSERT INTO private_feed_jobs(account_id,feed_id) SELECT account_id,id FROM private_feeds;
+    SET ROLE pro_worker;`);
+}
+
 async function plan(sql, params) {
   const result = await db.query("EXPLAIN (ANALYZE,FORMAT JSON) " + sql, params);
   const root = result.rows[0]["QUERY PLAN"][0];
@@ -143,14 +177,18 @@ try {
     };
   });
   mock.method(dns, "lookup", async () => [{ address: "1.1.1.1", family: 4 }]);
+  let mixed = false, recovering = false, publicRequests = 0, privateRequests = 0;
   mock.method(https, "get", (url, opts, cb) => {
     assert.equal(url.hostname, "feeds.invalid");
-    const statusCode = ++requests % 10 ? 200 : 503;
+    requests++;
+    const fail = !mixed ? requests % 10 === 0 : url.pathname.startsWith("/private/")
+      ? ++privateRequests % 10 === 0 : ++publicRequests % 50 === 0;
+    const statusCode = fail && !recovering ? 503 : 200;
     peakFetch = Math.max(peakFetch, ++running);
     setTimeout(() => {
       running--;
       const text =
-        "<rss><channel><item><title>Load probe</title><description>" +
+        "<rss><channel><item><title>" + (mixed ? "Mixed" : "Load probe") + "</title><description>" +
         "x".repeat(1024) +
         "</description></item></channel></rss>";
       cb(
@@ -184,6 +222,54 @@ try {
     ms: round(elapsed),
     successesPerSecond: round((result.succeeded * 1000) / elapsed),
   };
+  if (process.argv.includes("--mixed")) {
+    await mixedFixtures();
+    mixed = true;
+    queries = requests = peakFetch = 0;
+    const times = [];
+    const processWave = async (count, failed) => {
+      let attempted = 0, failures = 0;
+      for (let tick = 0; tick < 60 && attempted < count; tick++) {
+        const started = performance.now();
+        const batch = await collectDue();
+        times.push(round(performance.now() - started));
+        assert.ok(batch.count > 0 && batch.count <= 80);
+        assert.equal(batch.succeeded + batch.failed, batch.count);
+        attempted += batch.count;
+        failures += batch.failed;
+      }
+      assert.equal(attempted, count);
+      assert.equal(failures, failed);
+    };
+    await processWave(1000, 24);
+    assert.deepEqual([publicRequests, privateRequests], [950, 50]);
+    const degraded = await workerTransaction(collectionHealth);
+    assert.equal(deliverLocalAlert(degraded), 1);
+    assert.deepEqual([degraded.public.failed, degraded.private.failed], [19, 5]);
+    for (const pool of Object.values(degraded)) {
+      assert.equal(pool.due + pool.leased + pool.scheduleMismatch + pool.abnormalLeases, 0);
+    }
+    assert.equal((await collectDue()).count, 0);
+    // Advance only disposable retry jobs. No hour-long wall clock wait.
+    await db.exec(`UPDATE public_feed_jobs SET available_at=now() WHERE attempts>0;
+      UPDATE private_feed_jobs SET available_at=now() WHERE attempts>0;`);
+    recovering = true;
+    await processWave(24, 0);
+    const recovered = await workerTransaction(collectionHealth);
+    assert.equal(deliverLocalAlert(recovered), 0);
+    for (const pool of Object.values(recovered)) assert.equal(pool.due + pool.leased + pool.unchecked, 0);
+    await db.exec("RESET ROLE");
+    for (const [kind, expected] of [["public", 950], ["private", 50]]) {
+      const { rows: [saved] } = await db.query(`SELECT count(*)::int AS entries, count(DISTINCT feed_id)::int AS feeds
+        FROM ${kind}_entries WHERE title='Mixed'`);
+      assert.deepEqual(saved, { entries: expected, feeds: expected });
+    }
+    assert.equal(requests, 1024);
+    assert.ok(peakFetch <= 8);
+    times.sort((a, b) => a - b);
+    report.mixed = { requests, queries, peakFetch, busyTicks: times.length,
+      p95ms: times[Math.ceil(times.length * 0.95) - 1], maxMs: times.at(-1), degraded, recovered };
+  }
   report.peakProcessMiB = round(process.resourceUsage().maxRSS / 1024);
   console.log(JSON.stringify(report, null, 2));
 } finally {

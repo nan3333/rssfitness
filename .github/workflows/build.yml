@@ -78,9 +78,28 @@ jobs:
       - run: npm run test:edge
       - run: npm run test:upgrade -- --edge
 
+  safari:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Compile and inspect the staging Safari container
+        run: |
+          export PRO_ORIGIN="$(node -p 'require("./package.json").stagingOrigin')"
+          npm run build:staging
+          bash tests/safari-package.sh
+
   staging:
     if: github.event_name == 'push' && github.ref == 'refs/heads/codex/staging'
-    needs: [test, edge]
+    needs: [test, edge, safari]
     environment: pro-staging
     concurrency: pro-staging
     runs-on: ubuntu-24.04

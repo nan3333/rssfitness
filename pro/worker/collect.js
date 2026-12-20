@@ -238,13 +238,17 @@ export async function collectBatch(target) {
 // Only claim due jobs. Cron and post-response collection share the same leases.
 export async function collectDue(target) {
   const totals = counters();
-  const deadline = Date.now() + 45000;
-  for (let batch = 0; batch < 10 && Date.now() < deadline; batch++) {
+  const start = Date.now();
+  let batches = 0;
+  while (batches < 10 && Date.now() < start + 45000) {
     const result = await collectBatch(target);
+    if (!result.count) break;
+    batches++;
     for (const key of Object.keys(totals)) totals[key] += result[key];
-    if (!result.count || (target && totals.count >= target.ids.length)) break;
+    if (target && totals.count >= target.ids.length) break;
   }
-  if (totals.failed) console.warn("Collection incomplete", totals);
-  else if (totals.count) console.info("Collection completed", totals);
+  const metrics = { ...totals, batches, elapsedMs: Date.now() - start, targeted: !!target };
+  if (totals.failed) console.warn("Collection incomplete", metrics);
+  else if (totals.count) console.info("Collection completed", metrics);
   return totals;
 }

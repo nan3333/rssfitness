@@ -10,6 +10,10 @@ export async function collectionHealth(client) {
   const fields = `count(*)::int AS eligible,
     count(*) FILTER (WHERE j.available_at <= now() AND
       (j.lease_until IS NULL OR j.lease_until < now()))::int AS due,
+    count(*) FILTER (WHERE j.lease_until >= now())::int AS leased,
+    count(*) FILTER (WHERE j.lease_until < now() OR j.lease_until > now()+interval '3 minutes')::int AS "abnormalLeases",
+    count(*) FILTER (WHERE j.available_at > now() AND
+      j.available_at IS DISTINCT FROM f.next_check_at)::int AS "scheduleMismatch",
     count(*) FILTER (WHERE f.last_error_code IS NOT NULL)::int AS failed,
     count(*) FILTER (WHERE f.checked_at IS NULL)::int AS unchecked,
     COALESCE(max(floor(EXTRACT(epoch FROM now()-j.available_at)))
@@ -18,7 +22,7 @@ export async function collectionHealth(client) {
   const pub = (await client.query(`SELECT ${fields}
     FROM public_feed_jobs j JOIN public_feeds f ON j.feed_id=f.id
     WHERE public.can_collect_public(f.id)`)).rows[0];
-  const priv = { eligible: 0, due: 0, failed: 0, unchecked: 0, oldestDueSeconds: 0, oldestCheckSeconds: 0 };
+  const priv = Object.fromEntries(Object.keys(pub).map(key => [key, 0]));
   const accounts = await client.query("SELECT DISTINCT account_id FROM private_feed_jobs");
   for (const { account_id } of accounts.rows) {
     await client.query("SELECT set_config('app.account_id',$1,true)", [account_id]);
@@ -34,7 +38,16 @@ export async function collectionHealth(client) {
 
 export function needsAttention(summary, minutes = refreshMinutes()) {
   return Object.values(summary).some(pool =>
-    pool.failed > 0 || pool.oldestDueSeconds >= minutes * 60 || pool.oldestCheckSeconds >= minutes * 120);
+    pool.failed > 0 || pool.abnormalLeases > 0 || pool.scheduleMismatch > 0 ||
+    pool.oldestDueSeconds >= minutes * 60 || pool.oldestCheckSeconds >= minutes * 120);
+}
+
+// Keep the machine-readable snapshot on stdout. Delivery is local to stderr.
+export function deliverLocalAlert(summary, minutes = refreshMinutes()) {
+  const pools = ["public", "private"].filter(name => needsAttention({ [name]: summary[name] }, minutes));
+  if (!pools.length) return 0;
+  console.error(JSON.stringify({ event: "COLLECTION_HEALTH_ALERT", pools, refreshMinutes: minutes }));
+  return 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -46,7 +59,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       return collectionHealth(client);
     });
     console.log(JSON.stringify(summary));
-    if (needsAttention(summary)) process.exitCode = 1;
+    process.exitCode = deliverLocalAlert(summary);
   } catch {
     console.error("Collection diagnostics unavailable. Verify worker role, scope and schema.");
     process.exitCode = 2;

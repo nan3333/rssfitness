@@ -2,16 +2,18 @@
 
 ## Production readiness
 
-**19 December 2026 · Staging candidate 0.5.3 through 0013 · Paid launch on hold**
+**19 December 2026 · Staging candidate 0.5.4 through 0013 · Paid launch on hold**
 
-See the [0.5.3 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
+The staging jobs bundle includes one static single-item feed at `/qa-feed.xml` for bounded collection rehearsals. Use a unique query per disposable subscription. Never target external publishers for a load test. The web and live builds omit this file.
+
+See the [0.5.4 launch checklist](../store/LAUNCH.md) for the remaining blockers and the distinction between paid API access and background collection.
 
 The [staging workflow](../.github/workflows/build.yml) tests and deploys both Vercel projects. The scheduled collection and Stripe lifecycle checks below were separate staging exercises. Repeat them on the release candidate.
 
 | Area | Status | Evidence or remaining work |
 | --- | --- | --- |
 | Build and deployment | Verified on staging | GitHub tests passed. Both projects deployed with the rotated secret. The protected web app served the landing page and Pro. Anonymous library requests returned 401. |
-| Background collection | Verified on staging | A scheduled run collected 32 entries from an encrypted test feed. The jobs host rejected unauthenticated collection and returned 404 for the Pro page. Cron checks every five minutes. Feeds default to hourly refresh. |
+| Background collection | Verified on staging | A scheduled run collected 32 entries from an encrypted test feed. The jobs host rejected unauthenticated collection and returned 404 for the Pro page. Cron checks every minute. Feeds default to hourly refresh. |
 | Private feed handling | Verified on staging | Local and hosted private feeds use separate key scopes. The collector decrypted a test link. Publisher passwords are unsupported. A production key recovery drill remains open. |
 | Billing | Test Clocks passed | Monthly and annual Stripe sandbox cancellation, renewal, decline, seven-day cutoff and recovery passed with real Stripe events replayed locally. Verify deployed webhook delivery, portal recovery, reader access and plan changes after migration 0006. |
 | Database migrations | Verified on staging | The clone and shared test database matched 0001. Both accepted the baseline and migrations through 0003, then a clean repeat run. A rollback-only test preserved a star and a recent entry while removing an old unstarred entry. |
@@ -56,7 +58,7 @@ Before either deployment, the job checks project IDs, team and deployment protec
 
 For agent access, use a project-scoped [Neon read-only OAuth grant](https://github.com/neondatabase/mcp-server-neon) with secrets hidden. The local `pro/scripts/staging-status.mjs` MCP server needs no credentials. It checks anonymous responses from the two Vercel sites and lists the paired staging workflow runs. It cannot inspect private logs, deploy or modify settings. Keep account-wide management grants and deployment tokens out of the app, agent configuration and repository.
 
-The web project `rssfitness` uses a protected Vercel Preview. The separate `rssfitness-staging-jobs` project uses its own production slot for Vercel Cron with sandbox credentials only. Never attach the application repository directly to the jobs project. The source allowlist in `scripts/staging-files.js` limits its routes to the signed Stripe callback and authenticated collector. Its five-minute cron checks for eligible feeds. The refresh interval remains 60 minutes. The jobs deployment needs STAGING_JOBS=1, CRON_SECRET, DATABASE_URL_WORKER, DATABASE_URL, FEED_KEYRING, a restricted Stripe test key, test prices and its own webhook secret. The web preview needs DATABASE_URL, FEED_KEYRING, test Clerk and Stripe configuration, and PUBLIC_APP_URL. The app and jobs service must share the same test database, test prices and preview keyring. Never reuse the Stripe CLI listener secret. Use separate Stripe accounts or sandboxes for staging and production.
+The web project `rssfitness` uses a protected Vercel Preview. The separate `rssfitness-staging-jobs` project uses its own production slot for Vercel Cron with sandbox credentials only. Never attach the application repository directly to the jobs project. The source allowlist in `scripts/staging-files.js` limits its routes to the signed Stripe callback and authenticated collector. Its one-minute cron checks for eligible feeds. The refresh interval remains 60 minutes. The jobs deployment needs STAGING_JOBS=1, CRON_SECRET, DATABASE_URL_WORKER, DATABASE_URL, FEED_KEYRING, a restricted Stripe test key, test prices and its own webhook secret. The web preview needs DATABASE_URL, FEED_KEYRING, test Clerk and Stripe configuration, and PUBLIC_APP_URL. The app and jobs service must share the same test database, test prices and preview keyring. Never reuse the Stripe CLI listener secret. Use separate Stripe accounts or sandboxes for staging and production.
 
 <a id="candidate-cutover-through-0011"></a>
 
@@ -75,7 +77,7 @@ New failed renewals have at most 168 hours of grace from Stripe’s item period 
 
 The worker rechecks eligibility at job selection and before loading the source. A private feed needs an eligible account and a shared public source needs at least one eligible subscriber. Expiry leaves the jobs in place for automatic resumption on the next due check after payment. Collection requires a dated entitlement, including for manually provisioned test accounts.
 
-The staging deployment script generates a shared `STAGING_COLLECTION_TOKEN` for each pair of deployments. After saving subscriptions or accepting a manual refresh, the preview sends the affected IDs to the authenticated collector at `https://rssfitness-staging-jobs.vercel.app/api/cron/collect`. The token is separate from the cron secret. Deploy both projects together. Older previews fall back to the five-minute schedule. In a combined deployment, the app runs the same worker after responding using `DATABASE_URL_WORKER`.
+The staging deployment script generates a shared `STAGING_COLLECTION_TOKEN` for each pair of deployments. After saving subscriptions or accepting a manual refresh, the preview sends the affected IDs to the authenticated collector at `https://rssfitness-staging-jobs.vercel.app/api/cron/collect`. The token is separate from the cron secret. Deploy both projects together. Older previews fall back to scheduled collection. In a combined deployment, the app runs the same worker after responding using `DATABASE_URL_WORKER`.
 
 Staging and local development can share this test database only. Their private feed keys, listings and worker leases are scoped separately. Public subscriptions, folder metadata, account settings and billing remain shared. Restart local workers on the updated code before using both. Legacy databases without the retention policy skip public pruning until baselined.
 

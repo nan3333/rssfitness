@@ -15,10 +15,25 @@ import { libraryFeeds } from "../lib/server/library.js";
 import { encryptPrivateValues } from "../lib/server/private-secrets.js";
 import { articleContent } from "../lib/server/safe-feed-fetch.js";
 import { normalizeLibrary } from "../../src/reader-model.js";
-import { collectionHealth, needsAttention } from "../scripts/collection-health.js";
+import { collectionHealth, deliverLocalAlert, needsAttention } from "../scripts/collection-health.js";
 import { workerTransaction } from "../lib/server/db.js";
 
 const completed = count => ({ count, succeeded: count, failed: 0, skipped: 0 });
+
+test("local collection alerts reach stderr at the configured thresholds and clear after recovery", t => {
+  const errors = t.mock.method(console, "error", () => {});
+  const quiet = { failed: 0, abnormalLeases: 0, scheduleMismatch: 0, oldestDueSeconds: 3599, oldestCheckSeconds: 7199 };
+  for (const signal of [
+    { failed: 1 }, { abnormalLeases: 1 }, { scheduleMismatch: 1 },
+    { oldestDueSeconds: 3600 }, { oldestCheckSeconds: 7200 },
+  ]) {
+    assert.equal(deliverLocalAlert({ public: quiet, private: { ...quiet, ...signal } }, 60), 1);
+    assert.deepEqual(JSON.parse(errors.mock.calls.at(-1).arguments[0]),
+      { event: "COLLECTION_HEALTH_ALERT", pools: ["private"], refreshMinutes: 60 });
+  }
+  assert.equal(deliverLocalAlert({ public: quiet, private: quiet }, 60), 0);
+  assert.equal(errors.mock.callCount(), 5);
+});
 
 function publisher(t, respond) {
   t.mock.method(dns, "lookup", async () => [{ address: "1.1.1.1", family: 4 }]);
@@ -160,7 +175,10 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
     assert.equal(delayed[kind].failed, 1);
     assert.equal(needsAttention(delayed, 60), true);
     assert.deepEqual(await (await dispatch([id])).json(), completed(0));
-    assert.ok(warnings.mock.calls.some(call => call.arguments[0] === "Collection incomplete" && call.arguments[1].failed === 1));
+    const metrics = warnings.mock.calls.findLast(call => call.arguments[0] === "Collection incomplete").arguments[1];
+    assert.ok(metrics.elapsedMs >= 0);
+    assert.deepEqual(metrics, { count: 1, succeeded: 0, failed: 1, skipped: 0,
+      batches: 1, elapsedMs: metrics.elapsedMs, targeted: true });
     assert.doesNotMatch(JSON.stringify(warnings.mock.calls.map(c => c.arguments)), /news\.test/);
     await due();
     failure = false;
@@ -174,6 +192,16 @@ test("staging dispatch collects only selected due jobs and preserves subscriber 
     const healthy = await workerTransaction(collectionHealth);
     assert.equal(healthy[kind].failed, 0);
     assert.equal(needsAttention(healthy, 60), false);
+    await db.query(`UPDATE ${kind}_feed_jobs SET available_at=available_at+interval '1 hour' WHERE feed_id=$1`, [id]);
+    const drift = await workerTransaction(collectionHealth);
+    assert.equal(drift[kind].scheduleMismatch, 1);
+    assert.equal(needsAttention(drift), true);
+    await db.query(`UPDATE ${kind}_feed_jobs SET available_at=available_at-interval '1 hour',
+      lease_until=now()-interval '1 second' WHERE feed_id=$1`, [id]);
+    const stalled = await workerTransaction(collectionHealth);
+    assert.equal(stalled[kind].abnormalLeases, 1);
+    assert.equal(needsAttention(stalled), true);
+    await db.query(`UPDATE ${kind}_feed_jobs SET lease_until=NULL WHERE feed_id=$1`, [id]);
     assert.equal((await db.query(`SELECT count(*)::int AS n FROM ${kind}_entries
        WHERE feed_id=$1 AND title='Recovered'`, [id])).rows[0].n, 1);
   }

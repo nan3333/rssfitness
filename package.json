@@ -1,6 +1,6 @@
 {
   "name": "rssfitness",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "stagingOrigin": "https://rssfitness-22ma.vercel.app",
   "description": "RSS fitness local RSS and Atom reader",
   "scripts": {

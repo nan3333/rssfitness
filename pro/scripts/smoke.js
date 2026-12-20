@@ -57,7 +57,11 @@ try {
   const nonces = new Set();
   for (const path of ["/pro", "/pro", "/demo", "/support", "/pro/account", "/pro/connect", "/pro/sign-out"]) {
     const response = await fetch("http://127.0.0.1:" + port + path, {
-      headers: { "x-nonce": "untrusted", "content-security-policy": "script-src 'nonce-untrusted'" },
+      headers: nonces.size === 0 ? {} : {
+        "x-nonce": "untrusted",
+        "content-security-policy": "script-src 'nonce-untrusted'",
+        [reportOnly]: "script-src 'nonce-untrusted'",
+      },
       redirect: "manual",
     });
     assert.equal(response.status, 200, path);
@@ -66,7 +70,8 @@ try {
     assert.ok(nonce && !nonces.has(nonce), "Missing or reused nonce " + path);
     nonces.add(nonce);
     assert.match(policy, /'strict-dynamic'/);
-    assert.doesNotMatch(policy, /unsafe-|report-uri|report-sample/);
+    assert.match(policy, /script-src-attr 'none'/);
+    assert.doesNotMatch(policy, /untrusted|unsafe-|report-uri|report-sample/);
     assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/);
     assert.doesNotMatch(response.headers.get("content-security-policy"), /script-src/);
     assert.match(response.headers.get("cache-control"), /no-store/);

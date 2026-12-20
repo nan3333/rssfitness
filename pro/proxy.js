@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { clerkMiddleware } from "@clerk/nextjs/server";
+import { scriptPolicy } from "./lib/server/script-policy.js";
 
 const configured = Boolean(
   process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY,
@@ -8,15 +9,8 @@ function render(request) {
   if (!/^\/(?:pro|demo|support)(?:\/|$)/.test(request.nextUrl.pathname))
     return NextResponse.next();
 
-  // Only forward the server-generated nonce to Next and Clerk. The enforced
-  // policy in next.config remains separate. No remote reporting endpoint:
-  // raw browser reports can contain a sensitive document or resource URL.
-  const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64");
-  const policy = `script-src 'nonce-${nonce}' 'strict-dynamic'; script-src-attr 'none'; report-to local-trial`;
-  const headers = new Headers(request.headers);
-  headers.set("x-nonce", nonce);
-  headers.set("Content-Security-Policy", policy);
-  headers.delete("Content-Security-Policy-Report-Only");
+  // Keep the enforced response policy in next.config separate from this trial.
+  const { headers, policy } = scriptPolicy(request.headers);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy-Report-Only", policy);
   response.headers.set("Cache-Control", "private, no-store");

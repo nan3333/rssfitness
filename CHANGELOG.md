@@ -1,5 +1,10 @@
 # RSS fitness changelog
 
+## 0.5.4 · Staging candidate
+
+- Check the collection queue every minute on staging while keeping the hourly feed refresh interval.
+- Test the script policy on protected pages and verify upgrade, background restart and account recovery behavior.
+
 ## 0.5.3 · Staging candidate
 
 - Connect the staging extension, approve devices and return from billing on the same protected preview after the Vercel team slug change.
