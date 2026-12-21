@@ -17,6 +17,9 @@ site/browsers/
 /PLAN.md
 /PRO.md
 /release/
+/signed/
+*.xpi
+*.crx
 /pro/public/downloads/
 /edge/
 # Provider credentials and generated Vercel site files

@@ -314,6 +314,8 @@ if (!staging) pack("source", [
   "tests/firefox.js",
   "tests/native-firefox.js",
   "tests/native-lifecycle.js",
+  "tests/upgrade-probe.js",
+  "tests/signed-chromium.js",
   "tests/safari-package.sh",
   "tests/live-articles.js",
   "tests/live.js",

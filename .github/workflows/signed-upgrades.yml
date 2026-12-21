@@ -1,0 +1,245 @@
+name: Signed staging upgrades
+on:
+  push:
+    branches: [codex/signed-upgrades, codex/staging]
+    paths:
+      - .github/workflows/signed-upgrades.yml
+      - src/**
+      - packages/reader-core/**
+      - package*.json
+      - build.js
+      - tests/*signed*
+      - tests/*upgrade*
+      - tests/native-*
+      - tests/safari-*
+  workflow_dispatch:
+    inputs:
+      firefox:
+        description: Require two previously signed Firefox staging XPIs
+        type: boolean
+        default: false
+      developer_id:
+        description: Sign both macOS builds with a protected test identity
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+env:
+  FROM: "0.5.5"
+  PRO_ORIGIN: https://rssfitness-22ma.vercel.app
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 01902be66096f03f2cf40fe5b8b06d455e934d3d
+          path: test-output/previous
+          persist-credentials: false
+      - name: Build both staging revisions with their own lockfiles
+        run: |
+          set -eu
+          for d in test-output/previous .; do
+            (cd "$d" && node -e 'require("node:assert/strict").equal(require("./package.json").stagingOrigin,process.env.PRO_ORIGIN)' && npm ci && npm run build:staging)
+          done
+          cp -R "test-output/previous/release/staging/v$FROM" release/staging/
+          node --test tests/signed-*.test.js
+          node tests/signed-inputs.js "$FROM" "$(node -p 'require("./package.json").version')"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-upgrade-inputs
+          path: |
+            release/staging/v*/*.zip
+            release/staging/v*/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  installed:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: staging-upgrade-inputs
+          path: release/staging
+      - run: |
+          set -eu
+          echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
+      - run: npm ci
+      - run: npx --no-install playwright install chromium
+      - if: matrix.browser == 'edge'
+        run: npx --no-install playwright install msedge
+      - name: Install signed CRX, update in place and restart
+        env:
+          UPGRADE_RUNNER: ${{ runner.environment }}
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          args=()
+          if [[ "$BROWSER" == edge ]]; then args+=(--edge); fi
+          xvfb-run -a node tests/native-lifecycle.js --installed --from "$FROM" --to "$TO" "${args[@]}"
+          (cd "signed/$BROWSER" && sha256sum *.crx > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.browser }}-disposable-signed-crx
+          path: signed/${{ matrix.browser }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  lifecycle:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: staging-upgrade-inputs
+          path: release/staging
+      - run: |
+          set -eu
+          echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium firefox
+      - name: Chromium worker wake and Firefox temporary install checks
+        run: xvfb-run -a node tests/native-lifecycle.js --from "$FROM" --to "$TO"
+
+  macos:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: staging-upgrade-inputs
+          path: release/staging
+      - run: |
+          set -eu
+          echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
+      - name: Extract verified Safari inputs
+        run: |
+          for v in "$FROM" "$TO"; do
+            d="release/staging/v$v"
+            unzip -q "$d/rssfitness-$v-staging-safari.zip" -d "$d/safari"
+          done
+      - run: bash tests/safari-upgrade.sh "$FROM" "$TO"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: safari-macos-adhoc
+          path: signed/safari/
+          if-no-files-found: error
+          retention-days: 7
+
+  firefox-signed:
+    if: github.event_name == 'workflow_dispatch' && inputs.firefox
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: firefox-upgrade-test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: staging-upgrade-inputs
+          path: release/staging
+      - run: |
+          set -eu
+          echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
+      - run: npm ci
+      - name: Retrieve the two approved signed packages
+        env:
+          FIREFOX_FROM_URL: ${{ secrets.FIREFOX_FROM_URL }}
+          FIREFOX_TO_URL: ${{ secrets.FIREFOX_TO_URL }}
+          FIREFOX_FROM_SHA256: ${{ vars.FIREFOX_FROM_SHA256 }}
+          FIREFOX_TO_SHA256: ${{ vars.FIREFOX_TO_SHA256 }}
+        run: node tests/signed-inputs.js --firefox
+      - run: |
+          firefox --version
+          geckodriver --version
+          node tests/signed-firefox.js --from "$FROM" --to "$TO"
+
+  macos-developer-id:
+    if: github.event_name == 'workflow_dispatch' && inputs.developer_id
+    needs: build
+    runs-on: macos-15
+    environment: safari-upgrade-test
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: staging-upgrade-inputs
+          path: release/staging
+      - run: |
+          set -eu
+          echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
+          for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
+      - name: Extract verified Safari inputs
+        run: |
+          for v in "$FROM" "$TO"; do
+            d="release/staging/v$v"
+            unzip -q "$d/rssfitness-$v-staging-safari.zip" -d "$d/safari"
+          done
+      - name: Sign and verify both test packages
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash tests/safari-upgrade.sh "$FROM" "$TO" --developer-id
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: safari-developer-id-verification
+          path: signed/safari/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

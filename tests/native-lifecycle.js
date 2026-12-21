@@ -9,12 +9,14 @@ import { parseArgs } from "node:util";
 import { unzipSync } from "fflate";
 import { chromium } from "playwright";
 import { firefoxVerdict } from "./native-firefox.js";
+import { probe } from "./upgrade-probe.js";
 
-const { from, to, edge } = parseArgs({
+const { from, to, edge, installed } = parseArgs({
   options: {
     from: { type: "string" },
     to: { type: "string" },
     edge: { type: "boolean" },
+    installed: { type: "boolean" },
   },
 }).values;
 for (const version of [from, to]) assert.match(version, /^\d+\.\d+\.\d+$/);
@@ -47,6 +49,18 @@ function extract(version, browser) {
   }
   const manifest = JSON.parse(Buffer.from(files["manifest.json"]));
   assert.equal(manifest.version, version);
+  assert.equal(manifest.name, "RSS fitness (Staging)");
+  if (installed) {
+    const reader = Buffer.from(files["reader.js"]).toString();
+    assert(reader.includes("https://rssfitness-22ma.vercel.app/pro/account"));
+    assert(!reader.includes("https://rss.fitness/pro"));
+    assert.deepEqual(manifest.permissions, ["alarms"]);
+    assert.deepEqual(manifest.optional_host_permissions, [
+      "https://*/*",
+      "http://*/*",
+    ]);
+    assert(!manifest.host_permissions && !manifest.update_url);
+  }
   console.log(name, checksum);
   return { dir, files, manifest };
 }
@@ -124,6 +138,7 @@ try {
       !verify("sha256", signed.subarray(0, -1), publicKey, field(proof, 2)),
     );
     assert.deepEqual(unzipSync(payload), files);
+    if (installed) continue;
     // Automated browsers load unpacked directories. Preserve the verified CRX identity.
     assert.equal(manifest.key, undefined);
     fs.writeFileSync(
@@ -141,111 +156,11 @@ console.log(
   "Both native CRX3 signatures and archive contents verified under one disposable ID",
 );
 
-// This function also runs in Firefox's isolated extension page.
-async function probe({ version, seed, wake }) {
-  const api = globalThis.browser || chrome;
-  const wait = async (predicate, message) => {
-    for (let i = 0; i < 100; i++) {
-      if (await predicate()) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(message);
-  };
-  if (api.runtime.getManifest().version !== version)
-    throw Error("Wrong version");
-  if (seed) {
-    await wait(
-      () => document.querySelector("#welcome[open] #privateMode"),
-      "No welcome",
-    );
-    document.querySelector("#privateMode").click();
-  }
-  await wait(
-    () => document.querySelector("#welcome:not([open])"),
-    "Onboarding lost",
-  );
-  await wait(
-    async () =>
-      (await api.alarms.get("poll"))?.periodInMinutes === 10 &&
-      (await api.alarms.get("cleanup"))?.periodInMinutes === 1440,
-    "Missing alarms",
-  );
-  const url = "https://news.invalid/feed",
-    paused = url + "-paused",
-    now = Date.now();
-  const db = await new Promise((resolve, reject) => {
-    const r = indexedDB.open("reader");
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-  });
-  function transaction(write) {
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("feeds", write ? "readwrite" : "readonly");
-      const store = tx.objectStore("feeds");
-      if (write) write.forEach((row) => store.put(row));
-      const active = store.get(url),
-        other = store.get(paused);
-      tx.oncomplete = () => resolve([active.result, other.result]);
-      tx.onabort = () => reject(tx.error);
-    });
-  }
-  try {
-    const row = {
-      url,
-      title: "Notes",
-      modified: now,
-      due: now + 86400000,
-      items: [
-        {
-          id: "story",
-          title: "Saved",
-          read: true,
-          star: true,
-          date: now,
-          changed: now,
-          received: now,
-          link: url + "/1",
-        },
-      ],
-    };
-    const [active, other] = await transaction(
-      seed
-        ? [row, { ...row, url: paused, items: [], localPaused: true, due: 0 }]
-        : null,
-    );
-    const article = active?.items[0];
-    if (
-      !article?.star ||
-      !article.read ||
-      article.title !== "Saved" ||
-      !other?.localPaused
-    )
-      throw Error("Saved article or pause state lost");
-    if (active.failures || other.failures)
-      throw Error("Unexpected early refresh");
-    if (seed) return;
-    if (wake) {
-      await api.alarms.create("poll", {
-        when: Date.now() + 3000,
-        periodInMinutes: 10,
-      });
-      return;
-    }
-    await transaction([{ ...active, due: 0 }]);
-    if (!(await api.runtime.sendMessage({ action: "refresh" }))?.ok)
-      throw Error("Background did not respond");
-    const [updated, skipped] = await transaction();
-    if (
-      updated.failures !== 1 ||
-      !updated.error.startsWith("Site access needed") ||
-      !(updated.due > now) ||
-      skipped.failures ||
-      skipped.due !== 0
-    )
-      throw Error("Background refresh did not respect access and paused feeds");
-  } finally {
-    db.close();
-  }
+if (installed) {
+  const { installedUpgrade } = await import("./signed-chromium.js");
+  await installedUpgrade({ root, builds, target, extensionId });
+} else {
+  await developerUpgrade();
 }
 
 async function suspend(page, worker) {
@@ -322,67 +237,72 @@ async function suspend(page, worker) {
   assert.fail("Alarm did not refresh only the due, unpaused feed");
 }
 
-// Exercise the alarm in a fresh profile so an older cached worker cannot mask
-// a regression in the new listener, even when the manifest reports the new version.
-for (const [build, profile] of [
-  [builds[0], "profile"],
-  [builds[1], "profile"],
-  [builds[1], "alarm"],
-]) {
-  const { dir, manifest } = build;
-  const ctx = await chromium.launchPersistentContext(path.join(root, profile), {
-    channel: edge ? "msedge" : "chromium",
-    args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
-  });
-  try {
-    const worker =
-      ctx.serviceWorkers()[0] ||
-      (await ctx.waitForEvent("serviceworker", { timeout: 10000 }));
-    assert.equal(
-      worker.url(),
-      "chrome-extension://" + extensionId + "/background.js",
+async function developerUpgrade() {
+  // Exercise the alarm in a fresh profile so an older cached worker cannot mask
+  // a regression in the new listener, even when the manifest reports the new version.
+  for (const [build, profile] of [
+    [builds[0], "profile"],
+    [builds[1], "profile"],
+    [builds[1], "alarm"],
+  ]) {
+    const { dir, manifest } = build;
+    const ctx = await chromium.launchPersistentContext(
+      path.join(root, profile),
+      {
+        channel: edge ? "msedge" : "chromium",
+        args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
+      },
     );
-    assert.equal(
-      await worker.evaluate(() => chrome.runtime.getManifest().version),
-      manifest.version,
-    );
-    const page = await ctx.newPage();
-    await page.goto(worker.url().replace("background.js", "reader.html"));
-    await page.evaluate(probe, {
-      version: manifest.version,
-      seed: manifest.version === from || profile === "alarm",
-    });
-    if (profile === "alarm") await suspend(page, worker);
-  } finally {
-    await ctx.close();
-  }
-}
-console.log(
-  target,
-  "unpacked restart, upgrade, worker stop, alarm wake and paused-feed isolation passed",
-);
-
-if (!edge) {
-  const uuid = crypto.randomUUID();
-  for (const version of [from, to]) {
-    const { dir, manifest } = extract(version, "firefox");
-    const id = manifest.browser_specific_settings.gecko.id;
-    assert.equal(id, "staging@rss.fitness");
-    const params = JSON.stringify({ version, seed: version === from });
-    fs.appendFileSync(
-      path.join(dir, "reader.js"),
-      "\n;(" +
-        probe.toString() +
-        ")(" +
-        params +
-        ').then(()=>document.title="PASS",e=>document.title="FAIL "+e.message);',
-    );
-    assert.equal(
-      await firefoxVerdict(dir, id, path.join(root, "firefox"), uuid),
-      "PASS",
-    );
+    try {
+      const worker =
+        ctx.serviceWorkers()[0] ||
+        (await ctx.waitForEvent("serviceworker", { timeout: 10000 }));
+      assert.equal(
+        worker.url(),
+        "chrome-extension://" + extensionId + "/background.js",
+      );
+      assert.equal(
+        await worker.evaluate(() => chrome.runtime.getManifest().version),
+        manifest.version,
+      );
+      const page = await ctx.newPage();
+      await page.goto(worker.url().replace("background.js", "reader.html"));
+      await page.evaluate(probe, {
+        version: manifest.version,
+        seed: manifest.version === from || profile === "alarm",
+      });
+      if (profile === "alarm") await suspend(page, worker);
+    } finally {
+      await ctx.close();
+    }
   }
   console.log(
-    "Firefox temporary add-on restart, upgrade and paused-feed isolation passed",
+    target,
+    "unpacked restart, upgrade, worker stop, alarm wake and paused-feed isolation passed",
   );
+
+  if (!edge) {
+    const uuid = crypto.randomUUID();
+    for (const version of [from, to]) {
+      const { dir, manifest } = extract(version, "firefox");
+      const id = manifest.browser_specific_settings.gecko.id;
+      assert.equal(id, "staging@rss.fitness");
+      const params = JSON.stringify({ version, seed: version === from });
+      fs.appendFileSync(
+        path.join(dir, "reader.js"),
+        "\n;(" +
+          probe.toString() +
+          ")(" +
+          params +
+          ').then(()=>document.title="PASS",e=>document.title="FAIL "+e.message);',
+      );
+      assert.equal(
+        await firefoxVerdict(dir, id, path.join(root, "firefox"), uuid),
+        "PASS",
+      );
+    }
+    console.log(
+      "Firefox temporary add-on restart, upgrade and paused-feed isolation passed",
+    );
+  }
 }
