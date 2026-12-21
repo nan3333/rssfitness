@@ -317,6 +317,7 @@ if (!staging) pack("source", [
   "tests/upgrade-probe.js",
   "tests/signed-chromium.js",
   "tests/safari-package.sh",
+  "tests/safari-identity.js",
   "tests/live-articles.js",
   "tests/live.js",
   "tests/migration.js",

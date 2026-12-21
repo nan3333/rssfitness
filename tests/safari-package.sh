@@ -48,16 +48,13 @@ safari_build() {
     --bundle-identifier fitness.rss.staging --macos-only --swift --copy-resources --no-open --no-prompt
   project="$(find "$dest" -name '*.xcodeproj' -print -quit)"
   test -n "$project"
+  node tests/safari-identity.js prepare "$dest"
   xcodebuild -quiet -project "$project" -target RSSFitnessStaging -configuration Release -sdk macosx \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPRESS_PNG_FILES=NO \
     MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$version" SYMROOT="$dest/build" build
   app="$dest/build/Release/RSSFitnessStaging.app"
   [[ -d "$app" ]] || { echo "Missing staging container" >&2; exit 1; }
   plugin="$(safari_plugin "$app")"
-  # Xcode's generated project may substitute the app name for the last
-  # component of --bundle-identifier. Pin both IDs before sealing the pair.
-  plutil -replace CFBundleIdentifier -string fitness.rss.staging "$app/Contents/Info.plist"
-  plutil -replace CFBundleIdentifier -string fitness.rss.staging.Extension "$plugin/Contents/Info.plist"
   # Some packager versions hardcode the template's initial CFBundleVersion.
   for bundle in "$app" "$plugin"; do
     plutil -replace CFBundleVersion -string "$version" "$bundle/Contents/Info.plist"
@@ -89,6 +86,7 @@ safari_verify() {
   plugin="$(safari_plugin "$app")"
   echo "Verifying signed macOS staging bundle v$version"
   codesign --verify --strict --deep "$app"
+  node tests/safari-identity.js verify "$app/Contents/MacOS/RSSFitnessStaging"
   for bundle in "$app" "$plugin"; do
     info="$bundle/Contents/Info.plist"
     id="$(plutil -extract CFBundleIdentifier raw "$info")"
