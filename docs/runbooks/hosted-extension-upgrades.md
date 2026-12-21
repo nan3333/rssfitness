@@ -1,5 +1,7 @@
 # GitHub staging extension upgrades
 
+See [publisher signing steps](publisher-test-channels.md), the [Mac agent handoff](safari-mac-handoff.md) and the [installed-upgrade worksheet](signed-upgrades.md). Clone the full `codex/staging` branch. The default branch may be older.
+
 The [signed staging workflow](../../.github/workflows/signed-upgrades.yml) is independent of service deployment. It has read-only repository permissions and no store submission, publication, release, notarization or production deployment step. All artifacts are test builds. This repository is public. Treat its workflow logs and artifact downloads as public. Never upload a private key, profile, secret file or authenticated browser state.
 
 ## What runs automatically
@@ -22,6 +24,8 @@ The disposable VM also allows DevTools inspection of managed extensions during t
 The standard jobs use only GitHub's automatic read token. Download `staging-upgrade-inputs` within 14 days. The disposable CRX pairs and ad hoc macOS archives expire after seven days. Do not use those builds as public releases.
 
 ## Optional protected tests
+
+The first Mac runtime drill requires no Apple credentials. For Developer ID verification, the Account Holder can use [Apple Developer certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates). Choose Developer ID Application, use the certificate request from the trusted signing Mac, install the certificate on that Mac and check that its private key appears under My Certificates in Keychain Access. Export the identity as a password-protected .p12 only when needed for the isolated signing job. Keep custody with the owner. Never send the key or password to an agent.
 
 Before enabling either job, create the corresponding GitHub environment with required approval and restrict deployment branches to the reviewed branch. Review the exact workflow, checkout, dependency lock, baseline and candidate before approving. Use dedicated test identities. Never paste secrets into the repository, a workflow input or chat.
 
