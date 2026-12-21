@@ -92,7 +92,7 @@ jobs:
       - run: npm ci
       - run: google-chrome --version
       - if: matrix.browser == 'edge'
-        run: npx --no-install playwright install msedge
+        run: command -v microsoft-edge >/dev/null || npx --no-install playwright install msedge
       - name: Install signed CRX, update in place and restart
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
@@ -133,6 +133,8 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium firefox
       - name: Chromium worker wake and Firefox temporary install checks
         run: xvfb-run -a node tests/native-lifecycle.js --from "$FROM" --to "$TO"
+      - name: Require stock Firefox to reject an unsigned persistent install
+        run: node tests/signed-firefox.js --negative --from "$FROM" --to "$TO"
 
   macos:
     needs: build

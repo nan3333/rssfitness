@@ -88,22 +88,35 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
     const reader = "chrome-extension://" + extensionId + "/reader.html";
     let grants;
     for (const phase of ["seed", "upgrade", "restart"]) {
+      const diagnostic = path.join(root, phase + ".log");
       const ctx = await chromium.launchPersistentContext(profile, {
         headless: false,
         channel,
+        chromiumSandbox: true,
         ignoreDefaultArgs: [
           "--disable-extensions",
           "--disable-background-networking",
           "--disable-component-update",
         ],
-        args: ["--extensions-update-frequency=5", "--no-first-run"],
+        args: [
+          "--extensions-update-frequency=5",
+          "--no-first-run",
+          "--enable-logging",
+          "--log-file=" + diagnostic,
+          "--vmodule=extension_service=1,crx_installer=1,extension_downloader=1,extension_updater=1",
+        ],
       });
       try {
         const page = await ctx.newPage();
-        const deadline = Date.now() + 90000;
+        const deadline = Date.now() + 45000;
         let info;
+        let message;
         while (Date.now() < deadline) {
           try {
+            if (!current.downloads && phase === "seed") {
+              await delay(500);
+              continue;
+            }
             await page.goto(reader, { timeout: 5000 });
             info = await page.evaluate(async () => ({
               id: chrome.runtime.id,
@@ -111,7 +124,11 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
               permissions: await chrome.permissions.getAll(),
               type: (await chrome.management.getSelf()).installType,
             }));
-          } catch {
+          } catch (err) {
+            if (message !== err.message.split("\n")[0]) {
+              message = err.message.split("\n")[0];
+              console.log("Waiting for " + phase, message.slice(0, 160));
+            }
             info = null;
           }
           if (info?.version === current.version) break;
@@ -122,6 +139,25 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
             await page.goto("about:blank").catch(() => {});
           }
           await delay(1000);
+        }
+        if (info?.version !== current.version) {
+          const dir = path.join(profile, "Default", "Extensions", extensionId);
+          console.log(
+            "Installed directories",
+            fs.existsSync(dir) ? fs.readdirSync(dir) : [],
+          );
+          if (fs.existsSync(diagnostic)) {
+            const lines = fs
+              .readFileSync(diagnostic, "utf8")
+              .split("\n")
+              .filter((l) =>
+                /crx_installer|extension_downloader|extension_updater|extension_service/.test(
+                  l,
+                ),
+              );
+            for (const line of lines.slice(-15))
+              console.log(line.replace(/https?:\S+/g, "[url]").slice(0, 320));
+          }
         }
         assert.equal(
           info?.version,

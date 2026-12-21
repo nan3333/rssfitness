@@ -54,6 +54,10 @@ safari_build() {
   app="$dest/build/Release/RSSFitnessStaging.app"
   [[ -d "$app" ]] || { echo "Missing staging container" >&2; exit 1; }
   plugin="$(safari_plugin "$app")"
+  # Xcode's generated project may substitute the app name for the last
+  # component of --bundle-identifier. Pin both IDs before sealing the pair.
+  plutil -replace CFBundleIdentifier -string fitness.rss.staging "$app/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string fitness.rss.staging.Extension "$plugin/Contents/Info.plist"
   # Some packager versions hardcode the template's initial CFBundleVersion.
   for bundle in "$app" "$plugin"; do
     plutil -replace CFBundleVersion -string "$version" "$bundle/Contents/Info.plist"
@@ -90,19 +94,19 @@ safari_verify() {
     id="$(plutil -extract CFBundleIdentifier raw "$info")"
     echo "Checking staging identifier $id, version and entitlements"
     if [[ "$bundle" == "$app" ]]; then
-      [[ "$id" == fitness.rss.staging ]]
+      [[ "$id" == fitness.rss.staging ]] || exit 1
     else
-      [[ "$id" == fitness.rss.staging.* ]]
+      [[ "$id" == fitness.rss.staging.Extension ]] || exit 1
     fi
-    [[ "$(plutil -extract CFBundleVersion raw "$info")" == "$version" ]]
-    [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$version" ]]
+    [[ "$(plutil -extract CFBundleVersion raw "$info")" == "$version" ]] || exit 1
+    [[ "$(plutil -extract CFBundleShortVersionString raw "$info")" == "$version" ]] || exit 1
     if [[ -n "$team" ]]; then
       codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$team\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$bundle"
     else
       codesign --display --verbose=3 "$bundle" 2>&1 | grep -q '^Signature=adhoc'
     fi
     printf '%s\n' "$id" >> "$identity"
-    codesign --display --entitlements - "$bundle" 2>/dev/null |
+    codesign --display --entitlements - --xml "$bundle" 2>/dev/null |
       plutil -convert json -o - - |
       node -e '
         const e = JSON.parse(require("fs").readFileSync(0, "utf8"));

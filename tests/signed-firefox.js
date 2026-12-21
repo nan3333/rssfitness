@@ -127,7 +127,7 @@ async function freePort() {
   });
 }
 
-async function run(previous, next) {
+async function run(previous, next, negative = false) {
   const { probe } = await import("./upgrade-probe.js");
   const port = await freePort();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "rss-signed-firefox-"));
@@ -157,6 +157,16 @@ async function run(previous, next) {
       body: JSON.stringify(body),
     });
     const { value } = await response.json();
+    if (negative && route.endsWith("/moz/addon/install")) {
+      assert(
+        !response.ok &&
+          /sign(?:ed|ature|ing)|corrupt|verification|ERROR_CORRUPT_FILE/i.test(
+            value?.message,
+          ),
+        "Expected Firefox to reject an unsigned persistent install",
+      );
+      return;
+    }
     assert(
       response.ok,
       "WebDriver failed at " +
@@ -181,7 +191,9 @@ async function run(previous, next) {
               "extensions.update.enabled": false,
               // Pin the first URI only. Firefox must retain it on upgrade.
               ...(seed && {
-                "extensions.webextensions.uuids": JSON.stringify({ [id]: uuid }),
+                "extensions.webextensions.uuids": JSON.stringify({
+                  [id]: uuid,
+                }),
               }),
             },
           },
@@ -196,6 +208,18 @@ async function run(previous, next) {
         fs.realpathSync(profile),
       );
       assert(parseInt(capabilities.browserVersion, 10) >= 142);
+      if (negative) {
+        await post("/moz/addon/install", {
+          path: build.source,
+          temporary: false,
+        });
+        console.log(
+          "Firefox",
+          capabilities.browserVersion,
+          "rejected unsigned staging XPI",
+        );
+        return;
+      }
       if (install)
         assert.equal(
           await post("/moz/addon/install", {
@@ -256,6 +280,7 @@ async function run(previous, next) {
       await delay(100);
     }
     await session(previous, true, true);
+    if (negative) return;
     await session(next, true, false);
     await session(next, false, false);
     console.log(
@@ -274,13 +299,26 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const {
-    values: { from, to },
+    values: { from, to, negative },
   } = parseArgs({
-    options: { from: { type: "string" }, to: { type: "string" } },
+    options: {
+      from: { type: "string" },
+      to: { type: "string" },
+      negative: { type: "boolean" },
+    },
   });
   assert(
     from && to && from.localeCompare(to, "en", { numeric: true }) < 0,
     "Expected an upgrade",
   );
-  await run(readPackage(from, "from"), readPackage(to, "to"));
+  if (negative) {
+    assert.match(to, /^\d+\.\d+\.\d+$/);
+    const archive = path.resolve(
+      "release/staging/v" + to + "/rssfitness-" + to + "-staging-firefox.zip",
+    );
+    const source = path.resolve("test-output/unsigned.xpi");
+    fs.mkdirSync("test-output", { recursive: true });
+    fs.copyFileSync(archive, source, fs.constants.COPYFILE_EXCL);
+    await run({ source }, null, true);
+  } else await run(readPackage(from, "from"), readPackage(to, "to"));
 }
