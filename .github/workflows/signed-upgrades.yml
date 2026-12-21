@@ -97,10 +97,15 @@ jobs:
           set -eu
           command -v microsoft-edge >/dev/null || npx --no-install playwright install msedge
           microsoft-edge --version
-          # Permit the vendor browser to create its sandbox, as Ubuntu does for Chrome.
-          if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == 1 ]]; then
-            test "$(stat -c %u /opt/microsoft/msedge/msedge)" = 0
-            echo 'profile rssfitness-edge /opt/microsoft/msedge/msedge flags=(unconfined) { userns, }' | sudo -n apparmor_parser -a
+          # Restore the vendor sandbox helper's required mode only on a verified
+          # root-owned file installed by Microsoft's stable Debian package.
+          helper=/opt/microsoft/msedge/msedge-sandbox
+          if [[ "$(stat -c %a "$helper")" != 4755 ]]; then
+            test "$(realpath "$helper")" = "$helper"
+            test "$(stat -c %u:%g "$helper")" = 0:0
+            test "$(dpkg-query -S "$helper")" = "microsoft-edge-stable: $helper"
+            (cd / && grep -F "  ${helper#/}" /var/lib/dpkg/info/microsoft-edge-stable.md5sums | md5sum --check --strict)
+            sudo -n chmod 4755 "$helper"
           fi
       - name: Install signed CRX, update in place and restart
         env:

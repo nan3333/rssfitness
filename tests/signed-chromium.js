@@ -72,6 +72,9 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
   origin = "http://127.0.0.1:" + server.address().port;
   const file = path.join(root, "policy.json");
   const policy = {
+    // Allow the automation client to inspect policy-installed pages/workers
+    // for this disposable VM. The default detaches their DevTools targets.
+    DeveloperToolsAvailability: 1,
     ExtensionSettings: {
       [extensionId]: {
         installation_mode: "force_installed",
@@ -107,21 +110,13 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
         ],
       });
       try {
-        ctx.on("close", () => console.log("Browser closed during", phase));
         let page;
         const deadline = Date.now() + 45000;
         let info;
         let message;
         while (Date.now() < deadline) {
           try {
-            if (
-              phase === "seed" &&
-              !ctx
-                .serviceWorkers()
-                .some((w) =>
-                  w.url().startsWith("chrome-extension://" + extensionId + "/"),
-                )
-            ) {
+            if (phase === "seed" && !current.downloads) {
               await delay(500);
               continue;
             }
@@ -139,7 +134,7 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
               console.log("Waiting for " + phase, message.slice(0, 160));
             }
             info = null;
-            if (!ctx.browser()?.isConnected()) break;
+            if (ctx.browser()?.isConnected() === false) break;
           }
           if (info?.version === current.version) break;
           if (phase === "upgrade" && info?.version === prior.version) {

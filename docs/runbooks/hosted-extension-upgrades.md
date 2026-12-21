@@ -17,6 +17,8 @@ Matching pushes to `codex/signed-upgrades` and `codex/staging` run on disposable
 
 The Chrome and Edge jobs generate keys locally and remove them after packing. They verify both CRX3 signatures, compare the original files and reject changed signed bytes. A temporary managed policy applies only to the generated extension ID on the Linux runner and is removed on exit. Never run this managed install on a personal device or a self-hosted runner. The package checks seed a saved, read and starred story and a paused feed, then exercise a refresh without host access. Use synthetic browser state only. An upgrade is invalid if it requires reinstallation or loses the ID, grants or data.
 
+The disposable VM also allows DevTools inspection of managed extensions during the test so that Playwright can inspect the reader. The browser sandbox stays enabled. Edge setup checks the installed vendor helper before restoring its required mode when necessary.
+
 The standard jobs use only GitHub's automatic read token. Download `staging-upgrade-inputs` within 14 days. The disposable CRX pairs and ad hoc macOS archives expire after seven days. Do not use those builds as public releases.
 
 ## Optional protected tests
