@@ -107,16 +107,25 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
         ],
       });
       try {
-        const page = await ctx.newPage();
+        ctx.on("close", () => console.log("Browser closed during", phase));
+        let page;
         const deadline = Date.now() + 45000;
         let info;
         let message;
         while (Date.now() < deadline) {
           try {
-            if (!current.downloads && phase === "seed") {
+            if (
+              phase === "seed" &&
+              !ctx
+                .serviceWorkers()
+                .some((w) =>
+                  w.url().startsWith("chrome-extension://" + extensionId + "/"),
+                )
+            ) {
               await delay(500);
               continue;
             }
+            if (!page || page.isClosed()) page = await ctx.newPage();
             await page.goto(reader, { timeout: 5000 });
             info = await page.evaluate(async () => ({
               id: chrome.runtime.id,
@@ -130,6 +139,7 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
               console.log("Waiting for " + phase, message.slice(0, 160));
             }
             info = null;
+            if (!ctx.browser()?.isConnected()) break;
           }
           if (info?.version === current.version) break;
           if (phase === "upgrade" && info?.version === prior.version) {
@@ -151,7 +161,7 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
               .readFileSync(diagnostic, "utf8")
               .split("\n")
               .filter((l) =>
-                /crx_installer|extension_downloader|extension_updater|extension_service/.test(
+                /crx_installer|extension_downloader|extension_updater|extension_service|FATAL:|ERROR:|Check failed/.test(
                   l,
                 ),
               );

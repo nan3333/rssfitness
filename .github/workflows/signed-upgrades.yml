@@ -92,7 +92,16 @@ jobs:
       - run: npm ci
       - run: google-chrome --version
       - if: matrix.browser == 'edge'
-        run: command -v microsoft-edge >/dev/null || npx --no-install playwright install msedge
+        name: Set up Edge with a sandbox on Ubuntu
+        run: |
+          set -eu
+          command -v microsoft-edge >/dev/null || npx --no-install playwright install msedge
+          microsoft-edge --version
+          # Permit the vendor browser to create its sandbox, as Ubuntu does for Chrome.
+          if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" == 1 ]]; then
+            test "$(stat -c %u /opt/microsoft/msedge/msedge)" = 0
+            echo 'profile rssfitness-edge /opt/microsoft/msedge/msedge flags=(unconfined) { userns, }' | sudo -n apparmor_parser -a
+          fi
       - name: Install signed CRX, update in place and restart
         env:
           UPGRADE_RUNNER: ${{ runner.environment }}
