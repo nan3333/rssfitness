@@ -35,6 +35,12 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
     downloads: 0,
   }));
   const [prior, next] = packages;
+  const installed = path.join(profile, "Default", "Extensions", extensionId);
+  const staged = () =>
+    fs.existsSync(installed) &&
+    fs
+      .readdirSync(installed)
+      .some((name) => name.startsWith(next.version + "_"));
   let current = prior;
   let origin;
   const server = createServer((req, res) => {
@@ -138,18 +144,18 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
           }
           if (info?.version === current.version) break;
           if (phase === "upgrade" && info?.version === prior.version) {
-            await page
-              .evaluate(() => chrome.runtime.requestUpdateCheck())
-              .catch(() => {});
-            await page.goto("about:blank").catch(() => {});
+            // An attached worker may keep a pending update from becoming idle.
+            await page.evaluate(() => chrome.runtime.reload()).catch(() => {});
+            await page.close().catch(() => {});
+            page = undefined;
+            await delay(2000);
           }
           await delay(1000);
         }
         if (info?.version !== current.version) {
-          const dir = path.join(profile, "Default", "Extensions", extensionId);
           console.log(
             "Installed directories",
-            fs.existsSync(dir) ? fs.readdirSync(dir) : [],
+            fs.existsSync(installed) ? fs.readdirSync(installed) : [],
           );
           if (fs.existsSync(diagnostic)) {
             const lines = fs
@@ -194,8 +200,14 @@ export async function installedUpgrade({ root, builds, target, extensionId }) {
             .evaluate(() => chrome.runtime.requestUpdateCheck())
             .catch(() => null);
           console.log("Update check", result?.status);
-          await page.close();
-          for (let i = 0; i < 10 && !next.downloads; i++) await delay(500);
+          // requestUpdateCheck can resolve before the new CRX has been
+          // unpacked and committed. Don't tear down the profile mid-install.
+          for (let i = 0; i < 40 && !staged(); i++) await delay(500);
+          console.log("Candidate package on disk", staged());
+          if (staged())
+            await page.evaluate(() => chrome.runtime.reload()).catch(() => {});
+          await page.close().catch(() => {});
+          await delay(3500);
         }
       } finally {
         await ctx.close();
