@@ -104,7 +104,11 @@ fs.writeFileSync(key, privateKey.export({ type: "pkcs8", format: "pem" }), {
 try {
   for (const { dir, files, manifest } of builds) {
     const result = spawnSync(
-      chromium.executablePath(),
+      // Use the distro-installed Chrome packer on hosted Ubuntu. Its
+      // sandbox is supported by the runner's AppArmor configuration.
+      process.platform === "linux" && process.env.GITHUB_ACTIONS === "true"
+        ? "/usr/bin/google-chrome"
+        : chromium.executablePath(),
       [
         "--user-data-dir=" + path.join(root, "packer"),
         "--no-first-run",

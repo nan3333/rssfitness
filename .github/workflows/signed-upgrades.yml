@@ -90,7 +90,7 @@ jobs:
           echo "TO=$(node -p 'require("./package.json").version')" >> "$GITHUB_ENV"
           for d in release/staging/v*; do (cd "$d" && shasum -a 256 -c SHA256SUMS.txt); done
       - run: npm ci
-      - run: npx --no-install playwright install chromium
+      - run: google-chrome --version
       - if: matrix.browser == 'edge'
         run: npx --no-install playwright install msedge
       - name: Install signed CRX, update in place and restart
@@ -169,7 +169,10 @@ jobs:
           retention-days: 7
 
   firefox-signed:
-    if: github.event_name == 'workflow_dispatch' && inputs.firefox
+    if: >-
+      (github.ref == 'refs/heads/codex/signed-upgrades' || github.ref == 'refs/heads/codex/staging') &&
+      ((github.event_name == 'workflow_dispatch' && inputs.firefox) ||
+      (github.event_name == 'push' && vars.SIGNED_FIREFOX_SHA == github.sha))
     needs: build
     runs-on: ubuntu-24.04
     environment: firefox-upgrade-test
@@ -204,7 +207,10 @@ jobs:
           node tests/signed-firefox.js --from "$FROM" --to "$TO"
 
   macos-developer-id:
-    if: github.event_name == 'workflow_dispatch' && inputs.developer_id
+    if: >-
+      (github.ref == 'refs/heads/codex/signed-upgrades' || github.ref == 'refs/heads/codex/staging') &&
+      ((github.event_name == 'workflow_dispatch' && inputs.developer_id) ||
+      (github.event_name == 'push' && vars.SIGNED_MACOS_SHA == github.sha))
     needs: build
     runs-on: macos-15
     environment: safari-upgrade-test
