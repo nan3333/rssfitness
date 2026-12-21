@@ -97,3 +97,18 @@ test("staging services validate independently and reject excess privileges", () 
   assert.ok(deploymentIssues(web, "--live").length);
   assert.ok(deploymentIssues(live, "--unknown").length);
 });
+
+test("optional legacy prices must be valid and distinct and cannot replace a current price", () => {
+  for (const [runtime, target] of [[web, "--staging-web"], [jobs, "--staging-jobs"], [live, "--live"]]) {
+    const env = { ...runtime, STRIPE_LEGACY_PRICE_PLUS_YEARLY: "price_old_yearly" };
+    assert.deepEqual(deploymentIssues(env, target), []);
+    const both = { ...env, STRIPE_LEGACY_PRICE_PLUS_MONTHLY: "price_old_monthly" };
+    assert.deepEqual(deploymentIssues(both, target), []);
+    for (const invalid of [
+      { STRIPE_PRICE_PLUS_YEARLY: "" }, { STRIPE_PRICE_PLUS_MONTHLY: undefined },
+      { STRIPE_LEGACY_PRICE_PLUS_MONTHLY: " price_yearly " },
+      { STRIPE_LEGACY_PRICE_PLUS_YEARLY: "price_old_monthly" },
+      { STRIPE_LEGACY_PRICE_PLUS_YEARLY: "prod_stale" },
+    ]) assert.ok(deploymentIssues({ ...both, ...invalid }, target).length);
+  }
+});

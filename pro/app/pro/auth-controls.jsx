@@ -18,7 +18,7 @@ export function ProSignIn({ children, className, destination = "/pro" }) {
 
 export function PlanChoices({ signedIn, tier = "pro" }) {
   const appearance = clerkAppearance(useReaderDarkMode());
-  return <div className="planChoices">
+  return <div className="planChoices" role="group" aria-label={tiers[tier].name + " billing"}>
     {plans.filter(option => option.tier === tier).map(({ id: plan, interval }) => {
       const destination = "/pro?plan=" + plan;
       const label = (interval === "monthly" ? "Monthly" : "Yearly") + " · $" + tiers[tier][interval];

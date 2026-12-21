@@ -67,17 +67,17 @@ export default async function ProPage() {
   const signedIn = Boolean(session?.isAuthenticated && session.userId);
   const pricing = (signedIn) => (
       <section id="pricing">
-        <h2>Compare free and Pro plans</h2>
+        <h2>Compare Free, Pro and Supporter</h2>
         <p>Prices are in US dollars. Choose monthly or yearly billing for either paid plan.</p>
         <p>Subscriptions renew automatically until canceled. Review
           {" "}<a href="/support">terms, refunds and private support</a> before subscribing.</p>
         <div className="stores plans">
           <div className="store">
-            <h3>Free extension</h3>
+            <h3>Free</h3>
             <div className="price">$0</div>
             <small>No account required</small>
             <ul>
-              <li>One local browser profile</li>
+              <li>Local reading in one browser profile</li>
               <li>Updates while your browser runs</li>
               <li>Feed capacity depends on browser storage</li>
             </ul>
@@ -93,6 +93,7 @@ export default async function ProPage() {
                 <li>Background checks {interval}</li>
                 <li><strong>{plan.feedLimit} active feeds</strong>{tier === "plus" && " for personal use"}, including up to 25 private feeds</li>
                 <li>250 MB for private feed articles, including stars</li>
+                {tier === "plus" && <li>Support RSS fitness even if you follow fewer than 100 feeds</li>}
               </ul>
               {configured && checkoutEnabled()
                 ? <PlanChoices tier={tier} signedIn={signedIn} />
@@ -148,7 +149,7 @@ export default async function ProPage() {
           </li>
           <li>
             <h3>02 &nbsp; Collect</h3>
-            <p>Pro checks your feeds about {interval}. New articles arrive while your laptop sleeps.</p>
+            <p>Both paid plans check your feeds about {interval}. New articles arrive while your laptop sleeps.</p>
           </li>
           <li>
             <h3>03 &nbsp; Pick up anywhere</h3>
@@ -160,15 +161,15 @@ export default async function ProPage() {
       <section className="privacy" id="questions">
         <h2>Choosing an RSS reader</h2>
         <h3>When is the free extension enough?</h3>
-        <p>If you read in one browser profile, the <a href="/#install">free RSS reader</a> stores articles locally and checks feeds while the browser runs. Choose Pro to read on multiple devices or collect posts while your browser is closed. Your subscription pays for background checks, storage and bandwidth.</p>
+        <p>If you read in one browser profile, the <a href="/#install">free RSS reader</a> stores articles locally and checks feeds while the browser runs. Choose Pro or Supporter to read on multiple devices or collect posts while your browser is closed. Your subscription pays for background checks, storage and bandwidth.</p>
         <h3>Can I read on my phone without installing an extension?</h3>
         <p>Yes. Open RSS fitness Pro in your phone’s browser and sign in to the same account. Star a story on your computer and you’ll find it under Starred on your phone.</p>
         <h3>Can I follow YouTube channels and podcasts alongside blogs?</h3>
         <p>Yes. Add the channel’s RSS feed or the podcast’s feed URL. The Pro web reader embeds supported YouTube videos and plays audio files attached to episodes. If a publisher blocks playback, open the original post.</p>
         <h3>Can I follow private RSS feeds?</h3>
         <p>Both paid plans support up to 25 private feeds within the plan limit. Add each one as a private feed with the personal link or bearer token your publisher provides. Pro encrypts those credentials. Keep private links out of public OPML imports.</p>
-        <h3>What changes with Pro Plus?</h3>
-        <p>Pro Plus raises the active feed limit from {tiers.pro.feedLimit} to {tiers.plus.feedLimit} for one person. Both plans have the same update schedule and private feed storage allowance.</p>
+        <h3>When should I choose Supporter?</h3>
+        <p>Choose Supporter if you follow more than {tiers.pro.feedLimit} feeds or want to help fund RSS fitness. You can keep up to {tiers.plus.feedLimit} feeds active for personal use. Both paid plans have the same update schedule and private feed storage allowance.</p>
       </section>
     </main>
     <footer>
@@ -187,7 +188,7 @@ export default async function ProPage() {
       <ExtensionConnect promptSignIn />
       <div className="hero">
         <div className="eyebrow"><i /> Signed in</div>
-        <h1>Choose your <em>Pro plan.</em></h1>
+        <h1>Choose your <em>plan.</em></h1>
         <p>This account has no active subscription. Choose a plan to open your synced library.</p>
         <div className="actions"><a className="cta" href="#pricing">Compare plans ↓</a><a href="/demo">Open full-screen demo ↗</a></div>
         <div className="actions"><SwitchAccount /></div>

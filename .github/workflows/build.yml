@@ -120,6 +120,7 @@ jobs:
           MONITOR_INBOX_KEY: ${{ secrets.MONITOR_INBOX_KEY }}
           MONITOR_FROM: ${{ vars.MONITOR_FROM }}
           MONITOR_BRANCH_ID: ${{ vars.MONITOR_BRANCH_ID }}
+          STAGING_STRIPE_CATALOG: ${{ vars.STAGING_STRIPE_CATALOG }}
           RSS_NEON_PROJECT_ID: ${{ vars.RSS_NEON_PROJECT_ID }}
           VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
           STAGING_APP_ID: ${{ vars.STAGING_APP_ID }}

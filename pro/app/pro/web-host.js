@@ -21,7 +21,7 @@ async function request(path, body, method = body ? "POST" : "GET") {
     throw Object.assign(Error("Account changed. Close this dialog and reload."), { code: data.error });
   if (response.status === 402)
     throw Error(
-      "Your Pro subscription needs attention. Reload to choose a plan or open Account and billing to update payment details.",
+      "Your subscription needs attention. Reload to choose a plan or open Account and billing to update payment details.",
     );
   if (data.error === "FEED_LIMIT_REACHED")
     throw Error("This would exceed your plan’s feed limit. Remove a feed or change your plan.");

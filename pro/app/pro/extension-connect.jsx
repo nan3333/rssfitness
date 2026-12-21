@@ -119,7 +119,7 @@ export function ExtensionConnect({ promptSignIn = false }) {
   if (!isLoaded || !code) return null;
   if (promptSignIn) return <div className="extensionConnectStatus">
     <span role="status">{isSignedIn
-      ? "Choose a Pro plan to review your browser connection."
+      ? "Choose Pro or Supporter to review your browser connection."
       : <>Already subscribed? <ProSignIn className="loginLink">Sign in to review the connection</ProSignIn></>}</span>
     <button aria-label="Dismiss connection message" onClick={dismiss}>×</button>
   </div>;

@@ -54,7 +54,7 @@ export default async function AccountPage() {
         <p className="muted">
           {/^[rs]k_test_/.test(process.env.STRIPE_SECRET_KEY || "")
             ? "Stripe test mode. Use test payment details only."
-            : "Manage your RSS fitness Pro subscription."}
+            : "Manage your RSS fitness subscription."}
         </p>
         <BillingControls configured={billingConfigured} />
         <p><Link href="/support">Private help, data requests and subscription terms</Link></p>

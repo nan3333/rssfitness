@@ -10,6 +10,7 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { migrate } from "../db/migrate.js";
 import { stripeClient } from "../lib/server/stripe.js";
 import { plans, tiers } from "../lib/plans.js";
+import { matchesPrice } from "../lib/server/price-catalog.js";
 import { membership } from "../lib/server/membership.js";
 import { isEntitled } from "../lib/server/entitlements.js";
 import { POST } from "../app/api/webhooks/stripe/route.js";
@@ -148,7 +149,9 @@ async function simulate(interval) {
 try {
   for (const plan of plans) {
     const price = await stripe.prices.retrieve(process.env[plan.env], { expand: ["product"] });
-    assert(price.active && !price.livemode && price.product.metadata.app === "rssfitness");
+    assert(matchesPrice(price, plan.id, false));
+    assert(price.product.active && !price.product.livemode && price.product.metadata.app === "rssfitness");
+    assert.equal(price.product.name, "RSS fitness " + tiers[plan.tier].name);
     assert.equal(price.currency, "usd");
     assert.equal(price.unit_amount, Math.round(Number(tiers[plan.tier][plan.interval]) * 100));
     assert.equal(price.recurring.interval, plan.interval === "monthly" ? "month" : "year");

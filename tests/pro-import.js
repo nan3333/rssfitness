@@ -166,7 +166,7 @@ try {
   await page.click("#proAccount");
   await page
     .locator("#proNotice")
-    .filter({ hasText: "Choose a Pro plan" })
+    .filter({ hasText: "Choose Pro or Supporter" })
     .waitFor();
   assert.equal(await review.count(), 0);
   active = true;

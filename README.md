@@ -1,6 +1,6 @@
 # RSS fitness
 
-A desktop RSS and Atom reader. The free extension works locally without an account. Optional paid Pro and Pro Plus plans add hosted feed collection and sync with the web reader. This is a development preview. See [usage rights](NOTICE.md) and [privacy details](site/privacy.html).
+A desktop RSS and Atom reader. The free extension works locally without an account. Optional Pro ($2.99/month or $29.99/year, 100 active feeds) and Supporter ($7.99/month or $79.99/year, 500 active feeds) plans add hosted feed collection and sync with the web reader. This is a development preview. See [usage rights](NOTICE.md) and [privacy details](site/privacy.html).
 
 [Build status](https://github.com/nan3333/rssfitness/actions/workflows/build.yml) · [Changelog](CHANGELOG.md) · [Release guide](https://github.com/nan3333/rssfitness/blob/main/store/RELEASE.md)
 

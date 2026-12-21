@@ -1,18 +1,31 @@
 import { plans } from "../plans.js";
 
+// Preserve the stored "plus" tier and recognize earlier prices for Stripe
+// renewals, cancellations and reconciliation after the Supporter rename.
+const legacyKeys = new Map([
+  ["plus-monthly", "STRIPE_LEGACY_PRICE_PLUS_MONTHLY"],
+  ["plus-yearly", "STRIPE_LEGACY_PRICE_PLUS_YEARLY"],
+]);
+
 export function configuredPrices(env = process.env) {
   const prices = new Map();
-  for (const plan of plans) {
-    const id = env[plan.env]?.trim();
-    if (!id) continue;
-    if (prices.has(id)) throw Error("STRIPE_NOT_CONFIGURED");
+  function add(key, plan) {
+    const id = env[key]?.trim();
+    if (!id) return;
+    if (!/^price_[a-zA-Z0-9_]+$/.test(id) || prices.has(id))
+      throw Error("STRIPE_NOT_CONFIGURED");
     prices.set(id, plan);
+  }
+  for (const plan of plans) {
+    add(plan.env, plan);
+    const legacy = legacyKeys.get(plan.id);
+    if (legacy) add(legacy, { ...plan, env: legacy, legacy: true });
   }
   return prices;
 }
 
 export function checkoutPrice(planId, env) {
-  return [...configuredPrices(env)].find(([, plan]) => plan.id === planId)?.[0];
+  return [...configuredPrices(env)].find(([, plan]) => !plan.legacy && plan.id === planId)?.[0];
 }
 
 export function isEntitled(row, now = Date.now()) {

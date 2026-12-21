@@ -87,6 +87,26 @@ test("subscription expiry, replay and bounded failed-renewal grace", async (t) =
   await deliver("evt_late", "updated", scheduled);
   assert.equal(isEntitled(await membership(account)), false);
 
+  await t.test("signed updates for a previous price keep Supporter access until cancellation", async () => {
+    process.env.STRIPE_LEGACY_PRICE_PLUS_YEARLY = "price_previous_year";
+    current = {
+      ...scheduled, id: "sub_previous",
+      items: { data: [{ price: { id: "price_previous_year" }, current_period_end: end }] },
+    };
+    await deliver("evt_previous", "updated", current);
+    const row = await membership(account);
+    assert.equal(row.tier, "plus");
+    assert.equal(row.cancel_at_period_end, true);
+    assert.equal(isEntitled(row, end * 1000 - 1), true);
+    assert.equal(isEntitled(row, end * 1000), false);
+    const previous = current;
+    current = { ...current, status: "canceled", ended_at: end };
+    await deliver("evt_previous_end", "deleted", current);
+    assert.equal((await deliver("evt_previous", "updated", previous)).duplicate, true);
+    await deliver("evt_previous_delayed", "updated", previous);
+    assert.equal((await membership(account)).status, "cancelled");
+  });
+
   const day = 86400;
   const now = Math.floor(Date.now() / 1000);
   function unpaid(start) {

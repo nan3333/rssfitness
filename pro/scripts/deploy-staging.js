@@ -3,6 +3,23 @@ import manifest from "../../package.json" with { type: "json" };
 import { randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { plans } from "../lib/plans.js";
+import { configuredPrices } from "../lib/server/entitlements.js";
+
+// Supply both deployments from one reviewed sandbox catalog. Never forward
+// arbitrary JSON properties or a Stripe credential through this variable.
+function stagingCatalog(raw) {
+  const keys = [...plans.map(p => p.env), "STRIPE_LEGACY_PRICE_PLUS_MONTHLY", "STRIPE_LEGACY_PRICE_PLUS_YEARLY"];
+  try {
+    const data = JSON.parse(raw);
+    if (Object.keys(data).length === keys.length + 1 &&
+        keys.every(key => typeof data[key] === "string" && /^price_[a-zA-Z0-9_]+$/.test(data[key])) &&
+        configuredPrices(data).size === keys.length &&
+        typeof data.STRIPE_PORTAL_CONFIGURATION === "string" && /^bpc_[a-zA-Z0-9]+$/.test(data.STRIPE_PORTAL_CONFIGURATION))
+      return data;
+  } catch { /* Keep configuration values out of workflow logs. */ }
+  throw Error("Invalid staging Stripe catalog");
+}
 
 export async function deployStaging(env, { send = fetch, files = stagingFiles, wait = pause } = {}) {
   const {
@@ -35,6 +52,8 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
   if (MONITOR_FROM !== "alerts@notify.rss.fitness" || !/^re_\S+$/.test(MONITOR_RESEND_KEY) ||
       (MONITOR_INBOX_KEY && /\s/.test(MONITOR_INBOX_KEY)) || new Set(grants).size !== grants.length)
     throw Error("Configure distinct staging monitor credentials and the verified sender in pro-staging");
+
+  const { STRIPE_PORTAL_CONFIGURATION, ...prices } = stagingCatalog(env.STAGING_STRIPE_CATALOG);
 
   async function request(token, path, data) {
     const url = new URL(path, "https://api.vercel.com");
@@ -93,12 +112,13 @@ export async function deployStaging(env, { send = fetch, files = stagingFiles, w
       target,
       ...files(jobs),
       env: {
+        ...prices,
         STAGING_COLLECTION_TOKEN: dispatchToken,
         RSS_NEON_PROJECT_ID,
         ...(jobs ? {
           RSS_NEON_BRANCH_ID: MONITOR_BRANCH_ID,
           MONITOR_RESEND_KEY, MONITOR_FROM, ...(MONITOR_INBOX_KEY && { MONITOR_INBOX_KEY }),
-        } : { PUBLIC_APP_URL: manifest.stagingOrigin }),
+        } : { PUBLIC_APP_URL: manifest.stagingOrigin, STRIPE_PORTAL_CONFIGURATION }),
       },
       meta: { stagingCommit: env.GITHUB_SHA },
     });

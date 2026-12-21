@@ -90,9 +90,9 @@ export function deploymentIssues(env, target) {
   if (env.STRIPE_PORTAL_CONFIGURATION && !/^bpc_[a-zA-Z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION))
     issues.push("Invalid Stripe portal configuration ID");
   try {
-    const prices = configuredPrices(env);
-    if (prices.size !== plans.length || [...prices.keys()].some(id => !/^price_[a-zA-Z0-9_]+$/.test(id)))
-      issues.push("Use four valid Stripe price IDs");
+    // The four current keys are required above. Validate their values
+    // together with any retired IDs retained for subscription updates.
+    configuredPrices(env);
   } catch {
     issues.push("Use distinct Stripe prices");
   }

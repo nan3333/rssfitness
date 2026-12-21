@@ -18,7 +18,7 @@ The free desktop reader works without an account.
 
 Choose individual site permissions or allow all sites. While your browser runs, the free reader checks feeds about hourly. It contacts publishers directly and can load images and full articles when you open posts. Adjust these requests in Settings. Full articles depend on publisher availability.
 
-Optional paid subscriptions add a web reader, background feed collection and sync across devices. Pro supports up to 100 feeds and Pro Plus up to 500. Both plans require an RSS fitness account and a monthly or yearly subscription. You choose which local feeds to import. Public feed sources and articles are shared. Mark personal feeds private. Your original local library stays in this browser.
+Optional paid subscriptions add a web reader, background feed collection and sync across devices. Pro supports up to 100 feeds and Supporter up to 500. You can also choose Supporter to help fund RSS fitness. Both plans require an RSS fitness account and a monthly or yearly subscription. You choose which local feeds to import. Public feed sources and articles are shared. Mark personal feeds private. Your original local library stays in this browser.
 
 ## What’s new in 0.5.6
 

@@ -42,11 +42,26 @@ export async function checkDemo(origin) {
               () => document.documentElement.scrollWidth <= innerWidth,
             ),
           );
+          const comparison = page.locator(path === "/" ? ".proIntro" : "#pricing");
+          assert.deepEqual(await comparison.locator("h3").allTextContents(), ["Free", "Pro", "Supporter"]);
+          const pricing = (await comparison.innerText()).replace(/\s+/g, " ");
+          assert.match(pricing, /Free.*\$0.*No account/);
+          assert.match(pricing, /Pro.*\$2\.99.*\$29\.99.*100 (?:active )?feeds/);
+          assert.match(pricing, /Supporter.*\$7\.99.*\$79\.99.*500 active feeds/);
+          assert.doesNotMatch(pricing, /Pro Plus|\$(?:5\.99|59\.99)/);
           if (path === "/pro") {
             await screenshot("pro-landing");
-            assert.match(
-              await page.locator("#pricing").innerText(),
-              /Pro Plus[\s\S]+5\.99[\s\S]+59\.99[\s\S]+500 active feeds for personal use/,
+            assert.match(pricing, /500 active feeds for personal use/);
+            assert.equal(await comparison.locator('.store').first().locator('a[href="/#install"]').count(), 1);
+            const data = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+            assert.deepEqual(
+              data.offers.map(o => [o.name, o.price, o.priceCurrency, o.priceSpecification.billingDuration]),
+              [
+                ["RSS fitness Pro (monthly)", "2.99", "USD", "P1M"],
+                ["RSS fitness Pro (yearly)", "29.99", "USD", "P1Y"],
+                ["RSS fitness Supporter (monthly)", "7.99", "USD", "P1M"],
+                ["RSS fitness Supporter (yearly)", "79.99", "USD", "P1Y"],
+              ],
             );
           }
           await page.locator("sample-inbox .story").first().click();
@@ -125,6 +140,11 @@ export async function checkDemo(origin) {
           ]),
           ["unread", '["Outdoors"]'],
         );
+        await page.goto(origin + "/support");
+        const terms = (await page.locator("main").innerText()).replace(/\s+/g, " ");
+        assert.match(terms, /Pro costs \$2\.99 monthly or \$29\.99 yearly/);
+        assert.match(terms, /Supporter costs \$7\.99 monthly or \$79\.99 yearly/);
+        assert.match(terms, /from Supporter to Pro.*keep your saved articles.*Choose your 100 active feeds/);
         assert.deepEqual(external, []);
         assert.deepEqual(errors, []);
         assert.deepEqual(violations, []);

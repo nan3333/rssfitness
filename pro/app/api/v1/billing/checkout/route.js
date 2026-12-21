@@ -1,4 +1,4 @@
-import { checkoutUrl } from "../../../../../lib/server/checkout.js";
+import { checkoutUrl, verifyCheckoutPrice } from "../../../../../lib/server/checkout.js";
 import { checkoutEnabled } from "../../../../../lib/server/sales.js";
 import { currentUser } from "@clerk/nextjs/server";
 import { membership } from "../../../../../lib/server/membership.js";
@@ -31,6 +31,7 @@ export async function POST(request) {
         409,
       );
     const stripe = stripeClient();
+    await verifyCheckoutPrice(stripe, priceId, body.plan);
     let customerId = account?.stripe_customer_id;
     if (!customerId) {
       const user = await currentUser();

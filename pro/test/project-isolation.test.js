@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { databaseGuard } from "../lib/server/database-target.js";
 import { deployStaging } from "../scripts/deploy-staging.js";
 
+const catalog = {
+  STRIPE_PRICE_MONTHLY: "price_pro_month", STRIPE_PRICE_YEARLY: "price_pro_year",
+  STRIPE_PRICE_PLUS_MONTHLY: "price_supporter_month", STRIPE_PRICE_PLUS_YEARLY: "price_supporter_year",
+  STRIPE_LEGACY_PRICE_PLUS_MONTHLY: "price_old_month", STRIPE_LEGACY_PRICE_PLUS_YEARLY: "price_old_year",
+  STRIPE_PORTAL_CONFIGURATION: "bpc_fixture",
+};
 const env = {
+  STAGING_STRIPE_CATALOG: JSON.stringify(catalog),
   GITHUB_REF: "refs/heads/codex/staging",
   GITHUB_EVENT_NAME: "push",
   VERCEL_APP_TOKEN: "web-key",
@@ -66,6 +73,14 @@ test("both Vercel tokens must pass their own checks and be denied on the other p
       ],
     );
     const tokens = f.deployments.map((d) => d.env.STAGING_COLLECTION_TOKEN);
+    for (const d of f.deployments) {
+      for (const [key, value] of Object.entries(catalog)) {
+        if (key === "STRIPE_PORTAL_CONFIGURATION" && d.project === "worker")
+          assert(!(key in d.env));
+        else assert.equal(d.env[key], value);
+      }
+      assert(!("STAGING_STRIPE_CATALOG" in d.env));
+    }
     assert.equal(f.deployments[1].env.PUBLIC_APP_URL, "https://rssfitness-22ma.vercel.app");
     assert(!("PUBLIC_APP_URL" in f.deployments[0].env));
     assert.equal(f.deployments[0].env.MONITOR_RESEND_KEY, env.MONITOR_RESEND_KEY);
@@ -75,6 +90,18 @@ test("both Vercel tokens must pass their own checks and be denied on the other p
     assert(!("MONITOR_INBOX_KEY" in f.deployments[0].env));
     assert.equal(tokens[0], tokens[1]);
     assert.match(tokens[0], /^[a-f0-9]{64}$/);
+  }
+});
+
+test("reject incomplete, mixed or duplicate sandbox catalog entries before staging deployment", async () => {
+  for (const raw of [undefined, "invalid", "null", ...[
+    { STRIPE_PRICE_YEARLY: undefined }, { STRIPE_PRICE_PLUS_MONTHLY: catalog.STRIPE_LEGACY_PRICE_PLUS_MONTHLY },
+    { STRIPE_LEGACY_PRICE_PLUS_MONTHLY: "" }, { STRIPE_PORTAL_CONFIGURATION: "not-a-portal" },
+    { STRIPE_SECRET_KEY: "unexpected" }, { STAGING_JOBS: "1" },
+  ].map(overrides => JSON.stringify({ ...catalog, ...overrides }))]) {
+    const f = fixture();
+    await assert.rejects(deployStaging({ ...env, STAGING_STRIPE_CATALOG: raw }, f), /Invalid staging Stripe catalog/);
+    assert.equal(f.calls.length, 0);
   }
 });
 

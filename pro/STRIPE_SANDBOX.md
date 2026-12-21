@@ -14,11 +14,18 @@ Use an account-level [restricted test key](https://docs.stripe.com/keys) from th
 
 ## 2. Create the subscription product and prices
 
-1. In the sandbox Dashboard, open **Product catalogue** and create **RSS fitness Pro** and **RSS fitness Pro Plus**.
-2. Add recurring USD prices of $2.99 monthly and $29.99 yearly for Pro, and $5.99 monthly and $59.99 yearly for Pro Plus. Use a one-month interval for monthly and a one-year interval for yearly.
+1. In the sandbox Dashboard, open **Product catalogue** and create **RSS fitness Pro** and **RSS fitness Supporter**.
+2. Add recurring USD prices of $2.99 monthly and $29.99 yearly for Pro, and $7.99 monthly and $79.99 yearly for Supporter. Use a one-month interval for monthly and a one-year interval for yearly.
 3. Save all four prices. Open each price's details and copy its `price_...` ID. Use the IDs for the sandbox prices, not the product ID and not Live-mode price IDs.
 
-The app sends these configured prices to Checkout as the only allowed plans. Choose an interval under the corresponding plan on `/pro`.
+Free stays local with no Stripe product. Set product metadata `app=rssfitness` and `tier=pro` or `tier=plus` for Supporter. Set price metadata `app=rssfitness` and `plan` to the corresponding stable identifier below. Use licensed, per-unit prices without quantity transformations.
+
+| Offer | Monthly identifier | Yearly identifier |
+| --- | --- | --- |
+| Pro | `monthly` | `yearly` |
+| Supporter | `plus-monthly` | `plus-yearly` |
+
+The server checks the selected price against the displayed amount, app, plan, currency, interval, billing model and Stripe mode before creating a customer or a checkout session. Keep price read access on the restricted key. Choose an interval under the corresponding plan on `/pro`.
 
 ## 3. Configure the customer portal
 
@@ -41,10 +48,14 @@ STRIPE_PRICE_MONTHLY=price_...
 STRIPE_PRICE_YEARLY=price_...
 STRIPE_PRICE_PLUS_MONTHLY=price_...
 STRIPE_PRICE_PLUS_YEARLY=price_...
+STRIPE_LEGACY_PRICE_PLUS_MONTHLY=price_...
+STRIPE_LEGACY_PRICE_PLUS_YEARLY=price_...
 STRIPE_PORTAL_CONFIGURATION=bpc_...
 STRIPE_PAYMENT_METHOD_CONFIGURATION=pmc_...
 PUBLIC_APP_URL=http://localhost:3000
 ```
+
+The optional legacy keys above identify the two previous prices for subscription reconciliation. Omit them in a fresh local sandbox with no prior subscribers. Keep the old prices on existing subscriptions. Select only the four current prices in the dedicated portal. Check [staging configuration](DEPLOY.md) before updating hosted targets.
 
 Use IDs and the secret key copied from the same sandbox. `PUBLIC_APP_URL` must be the public origin of the app being tested; local development can use `http://localhost:3000`. It is used to construct the Checkout return URLs and customer portal return URL. Restart the app after changing environment values.
 
@@ -95,7 +106,7 @@ For the automated [Stripe Test Clock](https://docs.stripe.com/billing/testing/te
 node --env-file=pro/.env.local pro/scripts/test-billing-clocks.js
 ```
 
-This is a real sandbox integration test. It checks the product metadata, currency, amount and interval, creates one new clock per interval and adds three disposable customers to each. Pro exercises scheduled cancellation and paid renewal. Pro Plus exercises a failed renewal, the exact seven-day cutoff and paying the overdue invoice. The script deletes its clocks and associated customers in cleanup. If interrupted, remove only the disposable RSS fitness renewal QA simulations from that run.
+This is a real sandbox integration test. It checks the product metadata, currency, amount and interval, creates one new clock per interval and adds three disposable customers to each. Pro exercises scheduled cancellation and paid renewal. Supporter exercises a failed renewal, the exact seven-day cutoff and paying the overdue invoice. The script deletes its clocks and associated customers in cleanup. If interrupted, remove only the disposable RSS fitness renewal QA simulations from that run.
 
 The webhook processes Stripe events retrieved via the sandbox API and signed locally for replay. Subscription retrieval goes to Stripe. The app database is an ephemeral local instance. The test passes simulated time to the entitlement check because Stripe clocks do not change the application or database clock. It does not test hosted webhook delivery or Clerk sessions. Run `node --test pro/test/collection.test.js` to check scheduled and targeted collection against actual database time.
 

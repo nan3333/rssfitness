@@ -7,7 +7,7 @@ Use the [listing](LISTING.md) for public copy, screenshots and private test step
 | Field | Suggested answer |
 | --- | --- |
 | Product and language | RSS fitness · English (US) |
-| Price | Free to install and read locally. Optional paid Pro and Pro Plus subscriptions for hosted collection, web reading and sync. |
+| Price | Free to install and read locally. Optional paid Pro and Supporter subscriptions for hosted collection, web reading and sync. |
 | Account required | No for local reading. Yes for paid functionality. |
 | Payment required for additional features | Yes. Paid plans use the RSS fitness website with Stripe Checkout and billing management. |
 | Advertising or tracking | No ads or analytics in the extension. No sale of data or advertising profiles. |

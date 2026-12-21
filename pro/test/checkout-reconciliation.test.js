@@ -38,6 +38,10 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
     STRIPE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
     STRIPE_PRICE_MONTHLY: "price_first",
     STRIPE_PRICE_YEARLY: "price_second",
+    STRIPE_PRICE_PLUS_MONTHLY: "price_supporter",
+    STRIPE_PRICE_PLUS_YEARLY: "price_supporter_year",
+    STRIPE_LEGACY_PRICE_PLUS_MONTHLY: "price_previous",
+    STRIPE_LEGACY_PRICE_PLUS_YEARLY: "price_previous_year",
     PUBLIC_APP_URL: "https://reader.test",
   });
   const hooks = registerHooks({
@@ -70,7 +74,24 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
   let loseResponse = true;
   const calls = [];
   const api = stripe.checkout.sessions;
-  t.mock.method(stripe.customers, "create", async () => ({ id: customer }));
+  const customers = t.mock.method(stripe.customers, "create", async () => ({ id: customer }));
+  const catalog = new Map([
+    ["price_first", [299, "month", "monthly"]],
+    ["price_second", [2999, "year", "yearly"]],
+    ["price_supporter", [799, "month", "plus-monthly"]],
+    ["price_supporter_year", [7999, "year", "plus-yearly"]],
+  ]);
+  let override;
+  t.mock.method(stripe.prices, "retrieve", async id => {
+    if (override instanceof Error) throw override;
+    const [unit_amount, interval, plan] = catalog.get(id);
+    return {
+      id, active: true, livemode: false, currency: "usd", unit_amount,
+      metadata: { app: "rssfitness", plan },
+      recurring: { interval, interval_count: 1, usage_type: "licensed" },
+      billing_scheme: "per_unit", ...override,
+    };
+  });
   t.mock.method(api, "create", async (body, { idempotencyKey }) => {
     calls.push(idempotencyKey);
     const id = body.client_reference_id;
@@ -79,6 +100,7 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
       assert.equal(body.subscription_data.metadata.checkout_attempt, id);
       sessions.set(id, {
         id,
+        price: body.line_items[0].price,
         status: "open",
         customer,
         mode: "subscription",
@@ -106,6 +128,20 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
       }),
     );
   assert.equal((await checkout("bad")).status, 400);
+  assert.equal((await checkout("free")).status, 400);
+  assert.equal((await checkout("price_previous")).status, 400);
+  for (override of [
+    { metadata: { app: "another-product", plan: "monthly" } },
+    { id: "price_other" }, { unit_amount: 599 }, { active: false }, { livemode: true },
+    { currency: "cad" }, new Error("sensitive provider failure"),
+  ]) {
+    const blocked = await checkout("plus-monthly");
+    assert.equal(blocked.status, 503);
+    assert.deepEqual(await blocked.json(), { error: "CHECKOUT_UNAVAILABLE" });
+  }
+  override = undefined;
+  assert.equal(customers.mock.callCount(), 0);
+  assert.equal(calls.length, 0);
   assert.equal((await checkout("monthly")).status, 500);
   const now = Date.now();
   const clock = t.mock.method(Date, "now", () => now + 600_000);
@@ -331,4 +367,38 @@ test("one payable checkout survives retries, plan changes and a delayed webhook"
   assert.equal((await deliver("evt_ended")).duplicate, false);
   assert.equal((await membership(account)).status, "cancelled");
   assert.equal((await deliver("evt_ended")).duplicate, true);
+
+  await t.test("a retired reservation is reconciled before issuing Supporter checkout", async () => {
+    // Simulate a pre-cutover attempt whose create response never arrived.
+    await db.exec(`SET app.account_id='${account}'`);
+    const { rows: [{ attempt_id }] } = await db.query(
+      "INSERT INTO billing_checkout_attempts(account_id,customer_id,price_id) VALUES($1,$2,'price_previous') RETURNING attempt_id",
+      [account, customer],
+    );
+    const before = calls.length;
+    assert.equal((await checkout("plus-monthly")).status, 503);
+    assert.equal(calls.length, before);
+    assert.deepEqual((await db.query("SELECT attempt_id, session_id FROM billing_checkout_attempts")).rows,
+      [{ attempt_id, session_id: null }]);
+
+    // Recover the known open session. The old tab must close first.
+    sessions.clear();
+    sessions.set(attempt_id, {
+      ...old, id: attempt_id, client_reference_id: attempt_id, price: "price_previous",
+      url: "https://checkout.test/" + attempt_id, status: "open",
+    });
+    await db.query("UPDATE billing_checkout_attempts SET session_id=$1 WHERE account_id=$2", [attempt_id, account]);
+    const replacement = await checkout("plus-monthly");
+    assert.equal(replacement.status, 200);
+    assert.equal(sessions.get(attempt_id).status, "expired");
+    const issued = [...sessions.values()].find(s => s.status === "open");
+    assert.equal(issued.price, "price_supporter");
+    assert.equal((await replacement.json()).url, issued.url);
+    const annual = await checkout("plus-yearly");
+    assert.equal(annual.status, 200);
+    assert.equal(issued.status, "expired");
+    const yearly = [...sessions.values()].find(s => s.status === "open");
+    assert.equal(yearly.price, "price_supporter_year");
+    assert.equal((await annual.json()).url, yearly.url);
+  });
 });

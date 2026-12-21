@@ -43,6 +43,35 @@ test("checkout and webhooks agree on both intervals and reject unconfigured pric
   assert.equal(checkoutPrice("plus-monthly", {}), undefined);
   assert.throws(() => configuredPrices({ ...env, STRIPE_PRICE_PLUS_YEARLY: "price_a" }));
 });
+test("retired monthly and yearly prices preserve Supporter access without opening checkout", () => {
+  const retired = {
+    STRIPE_LEGACY_PRICE_PLUS_MONTHLY: "price_old_monthly",
+    STRIPE_LEGACY_PRICE_PLUS_YEARLY: "price_old_yearly",
+  };
+  const env = {
+    ...retired,
+    STRIPE_PRICE_PLUS_MONTHLY: "price_new_monthly",
+    STRIPE_PRICE_PLUS_YEARLY: "price_new_yearly",
+  };
+  for (const interval of ["monthly", "yearly"]) {
+    const id = "price_old_" + interval;
+    const sub = { status: "active", current_period_end: 100, items: { data: [{ price: { id } }] } };
+    const state = subscriptionState(sub, configuredPrices(env));
+    assert.equal(state.tier, "plus");
+    const account = { status: state.status, current_period_end: state.period };
+    assert.equal(isEntitled(account, 99999), true);
+    assert.equal(isEntitled(account, 100000), false);
+    assert.equal(checkoutPrice("plus-" + interval, env), "price_new_" + interval);
+    assert.equal(checkoutPrice("plus-" + interval, retired), undefined);
+    assert.equal(checkoutPrice(id, env), undefined);
+    assert.equal(checkoutPrice("legacy-plus-" + interval, env), undefined);
+  }
+  for (const plan of ["free", undefined, "supporter", "plus", "price_new_yearly"])
+    assert.equal(checkoutPrice(plan, env), undefined);
+  for (const id of ["price_new_monthly", " price_old_yearly ", "prod_old", "price_", "price_bad id"])
+    assert.throws(() => checkoutPrice("plus-monthly", { ...env, STRIPE_LEGACY_PRICE_PLUS_MONTHLY: id }),
+      /STRIPE_NOT_CONFIGURED/);
+});
 test("cron fails closed and intervals are bounded", async () => {
   delete process.env.CRON_SECRET;
   const request = new Request("http://localhost/api/cron/collect");

@@ -149,7 +149,7 @@ async function syncReader() {
   } catch (error) {
     const needsPlan = error.message === "PRO_ENTITLEMENT_REQUIRED";
     connectionNotice(needsPlan
-      ? "Choose a Pro plan on the web, then return here to import your local library."
+      ? "Choose Pro or Supporter on the web, then return here to import your local library."
       : "Could not sync with Pro. " + error.message, "error");
     // The device may be approved before checkout finishes in the other tab.
     if (needsPlan) window.addEventListener("focus", syncReader, { once: true });

@@ -1,6 +1,8 @@
 import { checkoutBranding } from "../branding.js";
 import { transaction } from "./db.js";
+import { configuredPrices } from "./entitlements.js";
 import { HttpError } from "./http.js";
+import { matchesPrice } from "./price-catalog.js";
 import { appUrl } from "./stripe.js";
 import { refreshMinutes } from "../../worker/schedule.js";
 import { tiers } from "../plans.js";
@@ -8,6 +10,20 @@ import { tiers } from "../plans.js";
 const conflict = () => new HttpError(409, "CHECK_BILLING_STATUS");
 const unavailable = () => new HttpError(503, "CHECKOUT_UNAVAILABLE");
 const requestOptions = { timeout: 6000, maxNetworkRetries: 0 };
+
+// Check the selected price before creating a customer, reservation or session.
+// A valid-looking ID could still point at the wrong amount, term or sandbox.
+export async function verifyCheckoutPrice(stripe, priceId, planId) {
+  const live = /^[rs]k_live_/.test(process.env.STRIPE_SECRET_KEY);
+  let price;
+  try {
+    price = await stripe.prices.retrieve(priceId, {}, requestOptions);
+  } catch {
+    throw unavailable();
+  }
+  if (price?.id !== priceId || !matchesPrice(price, planId, live))
+    throw unavailable();
+}
 
 async function lockEligibleAccount(client, accountId, customerId) {
   const owner = await client.query(
@@ -48,6 +64,13 @@ async function resolveAttempt(client, stripe, attempt, priceId) {
     // an unresolved attempt beyond its safe window or infer it was unpaid.
     const created = Math.floor(+attempt.created_at / 1000);
     if (Date.now() >= (created + 6 * 3600) * 1000) throw unavailable();
+    if (attempt.price_id !== priceId) {
+      // A replay may actually create a session if the first request never
+      // reached Stripe. Keep unresolved retired reservations for reconciliation.
+      const previous = configuredPrices().get(attempt.price_id);
+      if (!previous || previous.legacy) throw unavailable();
+      await verifyCheckoutPrice(stripe, attempt.price_id, previous.id);
+    }
     const base = appUrl();
     const session = await sessions.create(
       {
@@ -108,7 +131,7 @@ async function resolveAttempt(client, stripe, attempt, priceId) {
   return null;
 }
 
-// Budget each account as disjoint public Plus feeds, reserving half of the
+// Budget each account as disjoint public Supporter feeds, reserving half of the
 // theoretical one-minute cron throughput for deadlines, failures and jitter.
 export function collectionLimit(env = process.env) {
   const raw = env.COLLECTION_ACCOUNT_LIMIT;

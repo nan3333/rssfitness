@@ -1,6 +1,6 @@
 export const tiers = {
   pro: { name: "Pro", feedLimit: 100, monthly: "2.99", yearly: "29.99" },
-  plus: { name: "Pro Plus", feedLimit: 500, monthly: "5.99", yearly: "59.99" },
+  plus: { name: "Supporter", feedLimit: 500, monthly: "7.99", yearly: "79.99" },
 };
 
 export const plans = [
